@@ -7,4 +7,170 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-// Domain models are intentionally deferred to Milestone 1.
+enum QualificationTier {
+  UNASSESSED
+  HOT
+  QUALIFIED
+  NEEDS_REVIEW
+  LOW_FIT
+
+  @@map("qualification_tier")
+}
+
+enum ProcessingStatus {
+  RECEIVED
+  PROCESSING
+  WAITING_FOR_REVIEW
+  DOWNSTREAM_PROCESSING
+  COMPLETED
+  FAILED
+
+  @@map("processing_status")
+}
+
+enum RequestedService {
+  AI_AUTOMATION
+  API_INTEGRATION
+  INTERNAL_SYSTEM
+  AI_PRODUCT_FEATURE
+  OTHER
+
+  @@map("requested_service")
+}
+
+enum BudgetRange {
+  UNDER_1000
+  FROM_1000_TO_3000
+  FROM_3000_TO_7500
+  FROM_7500_TO_15000
+  ABOVE_15000
+  NOT_SURE
+
+  @@map("budget_range")
+}
+
+enum Timeline {
+  WITHIN_2_WEEKS
+  FROM_2_TO_6_WEEKS
+  FROM_1_TO_3_MONTHS
+  FLEXIBLE
+
+  @@map("timeline")
+}
+
+enum CompanySize {
+  SOLO
+  FROM_2_TO_10
+  FROM_11_TO_50
+  FROM_51_TO_200
+  FROM_201_TO_1000
+  ABOVE_1000
+  UNKNOWN
+
+  @@map("company_size")
+}
+
+enum WorkflowType {
+  LEAD_QUALIFICATION
+  CRM_SYNC
+  FOLLOW_UP_GENERATION
+  SALES_NOTIFICATION
+
+  @@map("workflow_type")
+}
+
+enum WorkflowStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  FAILED
+
+  @@map("workflow_status")
+}
+
+enum AuditActorType {
+  SYSTEM
+
+  @@map("audit_actor_type")
+}
+
+enum AuditEventType {
+  LEAD_CREATED
+  EXACT_DUPLICATE_DETECTED
+
+  @@map("audit_event_type")
+}
+
+model Lead {
+  id                     String            @id @default(uuid()) @db.Uuid
+  firstName              String            @map("first_name") @db.VarChar(100)
+  lastName               String            @map("last_name") @db.VarChar(100)
+  email                  String            @db.VarChar(254)
+  phone                  String?           @db.VarChar(50)
+  companyName            String            @map("company_name") @db.VarChar(200)
+  companyWebsite         String            @map("company_website") @db.VarChar(500)
+  companyDomain          String            @map("company_domain") @db.VarChar(255)
+  industry               String            @db.VarChar(100)
+  companySize            CompanySize       @map("company_size")
+  requestedService       RequestedService  @map("requested_service")
+  budgetRange            BudgetRange       @map("budget_range")
+  timeline               Timeline
+  projectDescription     String            @map("project_description") @db.Text
+  projectDescriptionHash String            @map("project_description_hash") @db.VarChar(64)
+  qualificationTier      QualificationTier @default(UNASSESSED) @map("qualification_tier")
+  processingStatus       ProcessingStatus  @default(RECEIVED) @map("processing_status")
+  finalScore             Int?              @map("final_score") @db.SmallInt
+  hubspotContactId       String?           @map("hubspot_contact_id") @db.VarChar(255)
+  hubspotCompanyId       String?           @map("hubspot_company_id") @db.VarChar(255)
+  createdAt              DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  workflowRuns WorkflowRun[]
+  auditLogs    AuditLog[]
+
+  @@index([email])
+  @@index([companyDomain])
+  @@index([qualificationTier])
+  @@index([processingStatus])
+  @@index([createdAt])
+  @@index([email, requestedService, projectDescriptionHash, createdAt], map: "leads_exact_duplicate_lookup_idx")
+  @@map("leads")
+}
+
+model WorkflowRun {
+  id                  String         @id @default(uuid()) @db.Uuid
+  leadId              String         @map("lead_id") @db.Uuid
+  workflowType        WorkflowType   @map("workflow_type")
+  workflowVersion     String         @map("workflow_version") @db.VarChar(100)
+  status              WorkflowStatus
+  idempotencyKey      String         @unique @map("idempotency_key") @db.VarChar(255)
+  resultFingerprint   String?        @map("result_fingerprint") @db.VarChar(64)
+  externalExecutionId String?        @map("external_execution_id") @db.VarChar(255)
+  attemptCount        Int            @default(0) @map("attempt_count")
+  startedAt           DateTime?      @map("started_at") @db.Timestamptz(6)
+  completedAt         DateTime?      @map("completed_at") @db.Timestamptz(6)
+  lastErrorCode       String?        @map("last_error_code") @db.VarChar(100)
+  lastErrorMessage    String?        @map("last_error_message") @db.Text
+  createdAt           DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  lead Lead @relation(fields: [leadId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@index([leadId, workflowType, status])
+  @@map("workflow_runs")
+}
+
+model AuditLog {
+  id        String         @id @default(uuid()) @db.Uuid
+  leadId    String?        @map("lead_id") @db.Uuid
+  actorType AuditActorType @map("actor_type")
+  actorId   String?        @map("actor_id") @db.Uuid
+  eventType AuditEventType @map("event_type")
+  metadata  Json
+  createdAt DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  lead Lead? @relation(fields: [leadId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@index([leadId, createdAt])
+  @@map("audit_logs")
+}

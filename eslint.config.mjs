@@ -1,4 +1,5 @@
 import eslint from '@eslint/js';
+import nextPlugin from '@next/eslint-plugin-next';
 import { FlatCompat } from '@eslint/eslintrc';
 import prettier from 'eslint-config-prettier';
 import path from 'node:path';
@@ -14,6 +15,11 @@ const compat = new FlatCompat({
 export default [
   {
     ignores: ['**/node_modules/**', '**/dist/**', '**/.next/**', '**/coverage/**', '**/*.d.ts'],
+  },
+  {
+    plugins: {
+      '@next/next': nextPlugin,
+    },
   },
   eslint.configs.recommended,
   ...typescript.configs.recommended,
