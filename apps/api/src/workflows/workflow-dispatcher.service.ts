@@ -1,0 +1,241 @@
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import type { OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { SchedulerRegistry } from '@nestjs/schedule';
+
+import { createSignedHeaders, NESTJS_SERVICE_ID } from '../common/service-auth/hmac';
+import { PrismaService } from '../prisma/prisma.service';
+
+function sanitizeMessage(value: string): string {
+  return [...value]
+    .map((character) => {
+      const code = character.charCodeAt(0);
+      return code <= 31 || code === 127 ? ' ' : character;
+    })
+    .join('')
+    .slice(0, 500);
+}
+
+interface ClaimedWorkflow {
+  id: string;
+  lead_id: string;
+  attempt_count: number;
+}
+
+interface StaleWorkflow {
+  id: string;
+  lead_id: string;
+}
+
+@Injectable()
+export class WorkflowDispatcherService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(WorkflowDispatcherService.name);
+  private readonly intervalName = 'qualification-workflow-dispatcher';
+
+  constructor(
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Inject(ConfigService) private readonly config: ConfigService,
+    @Inject(SchedulerRegistry) private readonly scheduler: SchedulerRegistry,
+  ) {}
+
+  onModuleInit(): void {
+    if (this.config.get<string>('NODE_ENV') === 'test') return;
+
+    const intervalMs = this.config.getOrThrow<number>('WORKFLOW_DISPATCH_INTERVAL_MS');
+    this.scheduler.addInterval(
+      this.intervalName,
+      setInterval(() => {
+        void this.reconcileOnce().catch((error: unknown) => {
+          this.logger.error('Workflow reconciliation failed.', error);
+        });
+      }, intervalMs),
+    );
+  }
+
+  onModuleDestroy(): void {
+    if (this.scheduler.doesExist('interval', this.intervalName)) {
+      clearInterval(this.scheduler.getInterval(this.intervalName));
+      this.scheduler.deleteInterval(this.intervalName);
+    }
+  }
+
+  async reconcileOnce(): Promise<void> {
+    await this.reconcileStaleRunning();
+    const workflows = await this.claimPendingWorkflows();
+    for (const workflow of workflows) {
+      await this.dispatchOne(workflow);
+    }
+  }
+
+  async claimPendingWorkflows(): Promise<ClaimedWorkflow[]> {
+    const batchSize = this.config.getOrThrow<number>('WORKFLOW_DISPATCH_BATCH_SIZE');
+    const maxAttempts = this.config.getOrThrow<number>('WORKFLOW_MAX_ATTEMPTS');
+    const now = new Date();
+
+    return this.prisma.$transaction(async (transaction) => {
+      const workflows = await transaction.$queryRaw<ClaimedWorkflow[]>`
+        SELECT id, lead_id, attempt_count
+        FROM workflow_runs
+        WHERE workflow_type = 'LEAD_QUALIFICATION'::workflow_type
+          AND status = 'PENDING'::workflow_status
+          AND attempt_count < ${maxAttempts}
+        ORDER BY created_at ASC
+        FOR UPDATE SKIP LOCKED
+        LIMIT ${batchSize}
+      `;
+
+      for (const workflow of workflows) {
+        await transaction.workflowRun.update({
+          where: { id: workflow.id },
+          data: {
+            status: 'RUNNING',
+            attemptCount: workflow.attempt_count + 1,
+            startedAt: now,
+            completedAt: null,
+            lastErrorCode: null,
+            lastErrorMessage: null,
+            updatedAt: now,
+          },
+        });
+        await transaction.lead.update({
+          where: { id: workflow.lead_id },
+          data: { processingStatus: 'PROCESSING', updatedAt: now },
+        });
+      }
+
+      return workflows.map((workflow) => ({
+        ...workflow,
+        attempt_count: workflow.attempt_count + 1,
+      }));
+    });
+  }
+
+  private async dispatchOne(workflow: ClaimedWorkflow): Promise<void> {
+    const body = Buffer.from(
+      JSON.stringify({
+        leadId: workflow.lead_id,
+        workflowRunId: workflow.id,
+        attemptNumber: workflow.attempt_count,
+      }),
+      'utf8',
+    );
+    const url = this.config.getOrThrow<string>('N8N_QUALIFICATION_WEBHOOK_URL');
+    const parsed = new URL(url);
+    const path = parsed.pathname;
+    if (parsed.search || parsed.hash) {
+      await this.failDispatch(workflow, 'Signed n8n webhook URLs cannot contain query parameters.');
+      return;
+    }
+
+    const secret = this.config.getOrThrow<string>('NESTJS_TO_N8N_SIGNING_SECRET');
+    const headers = createSignedHeaders('POST', path, body, secret, NESTJS_SERVICE_ID);
+
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...headers,
+        },
+        body,
+        signal: AbortSignal.timeout(this.config.getOrThrow<number>('WORKFLOW_DISPATCH_TIMEOUT_MS')),
+      });
+
+      let responseBody: { accepted?: boolean } = {};
+      try {
+        responseBody = (await response.json()) as { accepted?: boolean };
+      } catch {
+        responseBody = {};
+      }
+
+      if (response.status !== 202 || responseBody.accepted !== true) {
+        await this.failDispatch(workflow, `n8n trigger returned HTTP ${response.status}.`);
+      }
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Dispatch request failed.';
+      await this.recordAmbiguousDispatch(workflow, message);
+    }
+  }
+
+  private async failDispatch(workflow: ClaimedWorkflow, message: string): Promise<void> {
+    const now = new Date();
+    const sanitized = sanitizeMessage(message);
+    await this.prisma.$transaction(async (transaction) => {
+      const current = await transaction.workflowRun.findUnique({
+        where: { id: workflow.id },
+        select: { status: true, attemptCount: true, leadId: true },
+      });
+      if (
+        !current ||
+        current.status !== 'RUNNING' ||
+        current.attemptCount !== workflow.attempt_count
+      ) {
+        return;
+      }
+      await transaction.workflowRun.update({
+        where: { id: workflow.id },
+        data: {
+          status: 'FAILED',
+          completedAt: now,
+          lastErrorCode: 'WORKFLOW_DISPATCH_FAILED',
+          lastErrorMessage: sanitized,
+          updatedAt: now,
+        },
+      });
+      await transaction.lead.update({
+        where: { id: current.leadId },
+        data: { processingStatus: 'FAILED', updatedAt: now },
+      });
+    });
+  }
+
+  private async recordAmbiguousDispatch(workflow: ClaimedWorkflow, message: string): Promise<void> {
+    const sanitized = sanitizeMessage(message);
+    await this.prisma.workflowRun.updateMany({
+      where: {
+        id: workflow.id,
+        status: 'RUNNING',
+        attemptCount: workflow.attempt_count,
+      },
+      data: {
+        lastErrorCode: 'NETWORK_TIMEOUT',
+        lastErrorMessage: sanitized,
+      },
+    });
+  }
+
+  async reconcileStaleRunning(): Promise<void> {
+    const timeoutMs = this.config.getOrThrow<number>('WORKFLOW_TIMEOUT_MS');
+    const staleBefore = new Date(Date.now() - timeoutMs);
+    const now = new Date();
+
+    await this.prisma.$transaction(async (transaction) => {
+      const stale = await transaction.$queryRaw<StaleWorkflow[]>`
+        SELECT id, lead_id
+        FROM workflow_runs
+        WHERE workflow_type = 'LEAD_QUALIFICATION'::workflow_type
+          AND status = 'RUNNING'::workflow_status
+          AND started_at IS NOT NULL
+          AND started_at <= ${staleBefore}
+        FOR UPDATE SKIP LOCKED
+      `;
+
+      for (const workflow of stale) {
+        await transaction.workflowRun.update({
+          where: { id: workflow.id },
+          data: {
+            status: 'FAILED',
+            completedAt: now,
+            lastErrorCode: 'WORKFLOW_STALE',
+            lastErrorMessage: 'Workflow exceeded the configured execution timeout.',
+            updatedAt: now,
+          },
+        });
+        await transaction.lead.update({
+          where: { id: workflow.lead_id },
+          data: { processingStatus: 'FAILED', updatedAt: now },
+        });
+      }
+    });
+  }
+}

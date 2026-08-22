@@ -4,22 +4,22 @@ import {
   HttpCode,
   HttpStatus,
   Inject,
-  NotFoundException,
   Param,
   ParseUUIDPipe,
   Post,
+  UseGuards,
 } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { N8nServiceAuthGuard } from '../common/service-auth/n8n-service-auth.guard';
+// eslint-disable-next-line @typescript-eslint/consistent-type-imports
+import { WorkflowFailureDto } from './dto/workflow-failure.dto';
 // eslint-disable-next-line @typescript-eslint/consistent-type-imports
 import { WorkflowResultDto } from './dto/workflow-result.dto';
 import { QualificationService } from './qualification.service';
 
 @Controller('internal/workflows')
+@UseGuards(N8nServiceAuthGuard)
 export class QualificationController {
-  constructor(
-    @Inject(QualificationService) private readonly qualification: QualificationService,
-    @Inject(ConfigService) private readonly config: ConfigService,
-  ) {}
+  constructor(@Inject(QualificationService) private readonly qualification: QualificationService) {}
 
   @Post(':workflowRunId/result')
   @HttpCode(HttpStatus.OK)
@@ -27,9 +27,15 @@ export class QualificationController {
     @Param('workflowRunId', new ParseUUIDPipe()) workflowRunId: string,
     @Body() result: WorkflowResultDto,
   ) {
-    if (this.config.get<string>('NODE_ENV') === 'production') {
-      throw new NotFoundException();
-    }
     return this.qualification.acceptResult(workflowRunId, result);
+  }
+
+  @Post(':workflowRunId/failure')
+  @HttpCode(HttpStatus.OK)
+  async failure(
+    @Param('workflowRunId', new ParseUUIDPipe()) workflowRunId: string,
+    @Body() result: WorkflowFailureDto,
+  ) {
+    return this.qualification.acceptFailure(workflowRunId, result);
   }
 }

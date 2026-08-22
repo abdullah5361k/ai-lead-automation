@@ -96,7 +96,7 @@ export class ApiExceptionFilter implements ExceptionFilter {
     if (
       status === HttpStatus.BAD_REQUEST &&
       requestPath?.startsWith('/internal/workflows/') &&
-      requestPath.endsWith('/result')
+      (requestPath.endsWith('/result') || requestPath.endsWith('/failure'))
     ) {
       return 'INVALID_WORKFLOW_RESULT';
     }

@@ -75,16 +75,6 @@ export class AiQualificationPayloadDto {
   @Min(0)
   @Max(1)
   confidence!: number;
-
-  @Transform(({ value }) => trimString(value))
-  @IsString()
-  @IsNotEmpty()
-  aiModel!: string;
-
-  @Transform(({ value }) => trimString(value))
-  @IsString()
-  @IsNotEmpty()
-  promptVersion!: string;
 }
 
 export class WorkflowResultDto {
@@ -100,6 +90,18 @@ export class WorkflowResultDto {
   @IsInt()
   @Min(1)
   attemptNumber!: number;
+
+  @Transform(({ value }) => trimString(value))
+  @IsString()
+  @IsNotEmpty()
+  @Length(1, 255)
+  aiModel!: string;
+
+  @Transform(({ value }) => trimString(value))
+  @IsString()
+  @IsNotEmpty()
+  @Length(1, 255)
+  promptVersion!: string;
 
   @ValidateNested()
   @Type(() => AiQualificationPayloadDto)

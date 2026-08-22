@@ -5,7 +5,9 @@ import Joi from 'joi';
 import { HealthModule } from './health/health.module';
 import { LeadsModule } from './leads/leads.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { ServiceAuthModule } from './common/service-auth/service-auth.module';
 import { QualificationModule } from './qualification/qualification.module';
+import { WorkflowsModule } from './workflows/workflows.module';
 
 @Module({
   imports: [
@@ -23,6 +25,14 @@ import { QualificationModule } from './qualification/qualification.module';
         OPENAI_QUALIFICATION_MODEL: Joi.string().min(1).required(),
         LEAD_QUALIFICATION_PROMPT_VERSION: Joi.string().min(1).required(),
         QUALIFICATION_RULES_VERSION: Joi.string().min(1).required(),
+        N8N_QUALIFICATION_WEBHOOK_URL: Joi.string().uri().required(),
+        NESTJS_TO_N8N_SIGNING_SECRET: Joi.string().min(16).required(),
+        N8N_TO_NESTJS_SIGNING_SECRET: Joi.string().min(16).required(),
+        WORKFLOW_DISPATCH_INTERVAL_MS: Joi.number().integer().positive().default(2000),
+        WORKFLOW_DISPATCH_BATCH_SIZE: Joi.number().integer().positive().default(10),
+        WORKFLOW_DISPATCH_TIMEOUT_MS: Joi.number().integer().positive().default(10000),
+        WORKFLOW_TIMEOUT_MS: Joi.number().integer().positive().default(300000),
+        WORKFLOW_MAX_ATTEMPTS: Joi.number().integer().min(1).default(3),
       }),
       validationOptions: {
         abortEarly: false,
@@ -30,9 +40,11 @@ import { QualificationModule } from './qualification/qualification.module';
       },
     }),
     PrismaModule,
+    ServiceAuthModule,
     HealthModule,
     LeadsModule,
     QualificationModule,
+    WorkflowsModule,
   ],
 })
 export class AppModule {}

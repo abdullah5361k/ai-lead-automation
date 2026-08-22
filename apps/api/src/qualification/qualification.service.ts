@@ -1,6 +1,7 @@
 import { HttpException, HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Prisma } from '@prisma/client';
+import type { WorkflowFailureDto } from './dto/workflow-failure.dto';
 import type { WorkflowResultDto } from './dto/workflow-result.dto';
 import { SystemClock } from '../leads/domain/clock';
 import { PrismaService } from '../prisma/prisma.service';
@@ -9,6 +10,16 @@ import { QualificationEvaluationService } from './domain/qualification-evaluatio
 import type { ValidatedAiInterpretation } from './domain/qualification-types';
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+
+function sanitizeMessage(value: string): string {
+  return [...value]
+    .map((character) => {
+      const code = character.charCodeAt(0);
+      return code <= 31 || code === 127 ? ' ' : character;
+    })
+    .join('')
+    .slice(0, 500);
+}
 type TransactionClient = Prisma.TransactionClient;
 
 interface LockedWorkflowRun {
@@ -18,6 +29,8 @@ interface LockedWorkflowRun {
   status: string;
   attempt_count: number;
   result_fingerprint: string | null;
+  external_execution_id: string | null;
+  last_error_code: string | null;
 }
 
 export interface QualificationCallbackResult {
@@ -50,10 +63,7 @@ export class QualificationService {
     const expectedModel = this.config.getOrThrow<string>('OPENAI_QUALIFICATION_MODEL');
     const expectedPrompt = this.config.getOrThrow<string>('LEAD_QUALIFICATION_PROMPT_VERSION');
     const rulesVersion = this.config.getOrThrow<string>('QUALIFICATION_RULES_VERSION');
-    if (
-      result.payload.aiModel !== expectedModel ||
-      result.payload.promptVersion !== expectedPrompt
-    ) {
+    if (result.aiModel !== expectedModel || result.promptVersion !== expectedPrompt) {
       fail(
         HttpStatus.BAD_REQUEST,
         'INVALID_WORKFLOW_RESULT',
@@ -140,8 +150,8 @@ export class QualificationService {
           submissionQualityScore: evaluation.score.submissionQualityScore,
           totalScore: evaluation.score.totalScore,
           automatedTier: evaluation.tier,
-          aiModel: expectedModel,
-          promptVersion: expectedPrompt,
+          aiModel: result.aiModel,
+          promptVersion: result.promptVersion,
           qualificationRulesVersion: rulesVersion,
           createdAt: now,
         },
@@ -238,13 +248,107 @@ export class QualificationService {
     });
   }
 
+  async acceptFailure(
+    workflowRunId: string,
+    result: WorkflowFailureDto,
+  ): Promise<{ accepted: true; duplicate: boolean; status: 'FAILED' }> {
+    const allowedCodes = new Set([
+      'NETWORK_TIMEOUT',
+      'PROVIDER_RATE_LIMIT',
+      'PROVIDER_5XX',
+      'PROVIDER_AUTH_ERROR',
+      'PROVIDER_VALIDATION_ERROR',
+      'OPENAI_TIMEOUT',
+      'OPENAI_RATE_LIMIT',
+      'OPENAI_PROVIDER_ERROR',
+      'INVALID_AI_OUTPUT',
+      'INTERNAL_API_UNAVAILABLE',
+      'INTERNAL_API_AUTH_ERROR',
+      'WORKFLOW_DISPATCH_FAILED',
+      'WORKFLOW_STALE',
+    ]);
+    if (!allowedCodes.has(result.errorCode)) {
+      fail(HttpStatus.BAD_REQUEST, 'INVALID_WORKFLOW_RESULT', 'Unsupported workflow error code.');
+    }
+
+    const now = this.clock.now();
+    const message = sanitizeMessage(result.message).trim();
+
+    return this.prisma.$transaction(async (transaction) => {
+      const workflow = await this.lockWorkflow(transaction, workflowRunId);
+      if (!workflow) {
+        fail(HttpStatus.NOT_FOUND, 'WORKFLOW_NOT_FOUND', 'Workflow run was not found.');
+      }
+      if (workflow.workflow_type !== 'LEAD_QUALIFICATION') {
+        fail(
+          HttpStatus.BAD_REQUEST,
+          'INVALID_WORKFLOW_RESULT',
+          'Result does not match the workflow type.',
+        );
+      }
+      if (result.attemptNumber < workflow.attempt_count) {
+        fail(HttpStatus.CONFLICT, 'STALE_WORKFLOW_ATTEMPT', 'The workflow attempt is stale.');
+      }
+      if (result.attemptNumber > workflow.attempt_count) {
+        fail(HttpStatus.BAD_REQUEST, 'INVALID_WORKFLOW_RESULT', 'The workflow attempt is invalid.');
+      }
+
+      if (workflow.status === 'SUCCEEDED') {
+        fail(
+          HttpStatus.CONFLICT,
+          'WORKFLOW_ALREADY_COMPLETED',
+          'The workflow already completed successfully.',
+        );
+      }
+      if (workflow.status === 'FAILED') {
+        if (workflow.external_execution_id === result.externalExecutionId) {
+          return { accepted: true, duplicate: true, status: 'FAILED' as const };
+        }
+        fail(HttpStatus.CONFLICT, 'WORKFLOW_ALREADY_COMPLETED', 'The workflow already failed.');
+      }
+      if (workflow.status !== 'RUNNING') {
+        fail(
+          HttpStatus.BAD_REQUEST,
+          'INVALID_WORKFLOW_RESULT',
+          'The workflow is not accepting failures.',
+        );
+      }
+
+      const lead = await transaction.lead.findUnique({
+        where: { id: workflow.lead_id },
+        select: { id: true },
+      });
+      if (!lead) {
+        fail(HttpStatus.NOT_FOUND, 'LEAD_NOT_FOUND', 'The lead was not found.');
+      }
+
+      await transaction.workflowRun.update({
+        where: { id: workflow.id },
+        data: {
+          status: 'FAILED',
+          completedAt: now,
+          externalExecutionId: result.externalExecutionId,
+          lastErrorCode: result.errorCode,
+          lastErrorMessage: message,
+          updatedAt: now,
+        },
+      });
+      await transaction.lead.update({
+        where: { id: lead.id },
+        data: { processingStatus: 'FAILED', updatedAt: now },
+      });
+
+      return { accepted: true, duplicate: false, status: 'FAILED' as const };
+    });
+  }
+
   private async lockWorkflow(
     transaction: TransactionClient,
     workflowRunId: string,
   ): Promise<LockedWorkflowRun | undefined> {
     const rows = await transaction.$queryRaw<
       LockedWorkflowRun[]
-    >`      SELECT id, lead_id, workflow_type, status, attempt_count, result_fingerprint
+    >`      SELECT id, lead_id, workflow_type, status, attempt_count, result_fingerprint, external_execution_id, last_error_code
       FROM workflow_runs
       WHERE id = ${workflowRunId}::uuid
       FOR UPDATE

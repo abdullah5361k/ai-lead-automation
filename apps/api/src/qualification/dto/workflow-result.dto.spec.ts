@@ -16,8 +16,6 @@ describe('AiQualificationPayloadDto', () => {
     explicitServiceText: null,
     redFlags: ['POSSIBLE_SPAM', 'POSSIBLE_SPAM'],
     confidence: 0.7,
-    aiModel: 'test-qualification-model',
-    promptVersion: 'lead-qualification-v1',
   };
 
   it('trims validated strings and normalizes duplicate red flags', async () => {

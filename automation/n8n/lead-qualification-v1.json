@@ -1,0 +1,1156 @@
+{
+  "name": "lead-qualification-v1",
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": true
+  },
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-qualification-v1",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true,
+          "responseMode": "responseNode"
+        }
+      },
+      "id": "lead-qualification-trigger",
+      "name": "Authenticated Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 0],
+      "webhookId": "lead-qualification-v1"
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst encodedRawBody = $input.first().binary?.data?.data;\nif (typeof encodedRawBody !== 'string') throw new Error('Raw trigger body unavailable');\nconst body = Buffer.from(encodedRawBody, 'base64');\nconst rawBody = body.toString('utf8');\nconst headers = $json.headers || {};\nconst timestamp = headers['x-timestamp'];\nconst requestId = headers['x-request-id'];\nconst serviceId = headers['x-service-id'];\nif (serviceId !== 'nestjs-api') throw new Error('Invalid trigger service identity');\nif (!timestamp || !requestId || !headers['x-signature']) throw new Error('Missing trigger authentication');\nconst path = '/webhook/lead-qualification-v1';\nconst bodyHash = crypto.createHash('sha256').update(body).digest('hex');\nconst canonical = ['POST', path, timestamp, requestId, bodyHash].join('\\n');\nconst expected = crypto.createHmac('sha256', $env.NESTJS_TO_N8N_SIGNING_SECRET).update(canonical).digest('hex');\nif (expected !== headers['x-signature']) throw new Error('Invalid trigger signature');\nconst trigger = JSON.parse(rawBody);\nif (!trigger.leadId || !trigger.workflowRunId || !Number.isInteger(trigger.attemptNumber) || trigger.attemptNumber < 1) throw new Error('Invalid trigger payload');\nreturn [{ json: trigger }];"
+      },
+      "id": "validate-trigger",
+      "name": "Validate Trigger HMAC and DTO",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [220, 0]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{$env.NESTJS_INTERNAL_BASE_URL}}{{$json.contextPath}}",
+        "options": {
+          "timeout": 10000
+        },
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Service-Id",
+              "value": "n8n"
+            },
+            {
+              "name": "X-Timestamp",
+              "value": "={{$json.contextTimestamp}}"
+            },
+            {
+              "name": "X-Request-Id",
+              "value": "={{$json.contextRequestId}}"
+            },
+            {
+              "name": "X-Signature",
+              "value": "={{$json.contextSignature}}"
+            }
+          ]
+        },
+        "sendHeaders": true
+      },
+      "id": "qualification-context",
+      "name": "Get Qualification Context",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 0],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "fileSelector": "/opt/ai-lead-automation/prompts/lead-qualification-v1.md"
+      },
+      "id": "read-prompt",
+      "name": "Read Versioned Prompt",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [440, 220],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "binaryPropertyName": "data",
+        "destinationKey": "promptText"
+      },
+      "id": "extract-prompt",
+      "name": "Extract Prompt Text",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [660, 220],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst input = $json;\nconst bodyObject = { type: 'AI_QUALIFICATION_COMPLETED', externalExecutionId: $execution.id, attemptNumber: input.attemptNumber, aiModel: input.aiModel, promptVersion: input.promptVersion, payload: { serviceMatch: input.serviceMatch, buyingIntent: input.buyingIntent, problemClarity: input.problemClarity, urgency: input.urgency, decisionMakerSignal: input.decisionMakerSignal, requestSummary: input.requestSummary, explicitBudgetText: input.explicitBudgetText ?? null, explicitTimelineText: input.explicitTimelineText ?? null, explicitServiceText: input.explicitServiceText ?? null, redFlags: [...input.redFlags].sort(), confidence: input.confidence } }\nconst body = JSON.stringify(bodyObject);\nconst path = `/internal/workflows/${input.workflowRunId}/result`;\nconst timestamp = Math.floor(Date.now()/1000).toString();\nconst requestId = crypto.randomUUID();\nconst hash = crypto.createHash('sha256').update(Buffer.from(body)).digest('hex');\nconst canonical = ['POST', path, timestamp, requestId, hash].join('\\n');\nconst signature = crypto.createHmac('sha256', $env.N8N_TO_NESTJS_SIGNING_SECRET).update(canonical).digest('hex');\nreturn [{ json: { body, path, requestId, timestamp, signature, workflowRunId: input.workflowRunId } }];"
+      },
+      "id": "sign-result",
+      "name": "Sign Qualification Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1320, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.NESTJS_INTERNAL_BASE_URL}}{{$json.path}}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Service-Id",
+              "value": "n8n"
+            },
+            {
+              "name": "X-Timestamp",
+              "value": "={{$json.timestamp}}"
+            },
+            {
+              "name": "X-Request-Id",
+              "value": "={{$json.requestId}}"
+            },
+            {
+              "name": "X-Signature",
+              "value": "={{$json.signature}}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{$json.body}}"
+      },
+      "id": "post-result",
+      "name": "Post Authenticated Result",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1540, 0]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"accepted\":true}",
+        "options": {
+          "responseCode": 202
+        }
+      },
+      "id": "trigger-ack",
+      "name": "Acknowledge Accepted Trigger",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [220, 220]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst path = `/internal/leads/${$json.leadId}/qualification-context`;\nconst timestamp = Math.floor(Date.now()/1000).toString();\nconst requestId = crypto.randomUUID();\nconst hash = crypto.createHash('sha256').update(Buffer.alloc(0)).digest('hex');\nconst canonical = ['GET', path, timestamp, requestId, hash].join('\\n');\nconst signature = crypto.createHmac('sha256', $env.N8N_TO_NESTJS_SIGNING_SECRET).update(canonical).digest('hex');\nreturn [{ json: { ...$json, contextPath: path, contextTimestamp: timestamp, contextRequestId: requestId, contextSignature: signature } }];"
+      },
+      "id": "sign-context",
+      "name": "Sign Qualification Context Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst trigger = $('Validate Trigger HMAC and DTO').first().json;\nconst error = $json.error || {};\nconst rawMessage = String($json.failureMessage || $json.message || error.message || 'Qualification workflow failed');\nconst prefixedCode = rawMessage.match(/^([A-Z][A-Z0-9_]+):\\s*/)?.[1];\nconst status = Number(error.httpCode || error.statusCode || $json.statusCode || 0);\nlet errorCode = $json.errorCode || error.errorCode || prefixedCode || 'OPENAI_PROVIDER_ERROR';\nif (!$json.errorCode && rawMessage.includes('INVALID_AI_OUTPUT')) errorCode = 'INVALID_AI_OUTPUT';\nelse if (!$json.errorCode && [401,403].includes(status)) errorCode = 'INTERNAL_API_AUTH_ERROR';\nelse if (!$json.errorCode && [408,429,500,502,503,504].includes(status)) errorCode = status === 429 ? 'OPENAI_RATE_LIMIT' : 'OPENAI_PROVIDER_ERROR';\nelse if (!$json.errorCode && /timeout|reset|network/i.test(rawMessage)) errorCode = 'OPENAI_TIMEOUT';\nconst message = rawMessage.replace(/^[A-Z][A-Z0-9_]+:\\s*/, '').replace(/[\\r\\n\\t]+/g, ' ').slice(0, 500);\nconst bodyObject = { externalExecutionId: String($execution.id), attemptNumber: trigger.attemptNumber, errorCode, message, retryable: Boolean($json.retryable) };\nconst body = JSON.stringify(bodyObject);\nconst path = '/internal/workflows/' + trigger.workflowRunId + '/failure';\nconst timestamp = Math.floor(Date.now()/1000).toString();\nconst requestId = crypto.randomUUID();\nconst bodyHash = crypto.createHash('sha256').update(Buffer.from(body)).digest('hex');\nconst canonical = ['POST', path, timestamp, requestId, bodyHash].join('\\n');\nconst signature = crypto.createHmac('sha256', $env.N8N_TO_NESTJS_SIGNING_SECRET).update(canonical).digest('hex');\nreturn [{ json: { ...bodyObject, body, path, timestamp, requestId, signature } }];"
+      },
+      "id": "sign-failure",
+      "name": "Sign Qualification Failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1540, 440]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.NESTJS_INTERNAL_BASE_URL}}{{$json.path}}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Service-Id",
+              "value": "n8n"
+            },
+            {
+              "name": "X-Timestamp",
+              "value": "={{$json.timestamp}}"
+            },
+            {
+              "name": "X-Request-Id",
+              "value": "={{$json.requestId}}"
+            },
+            {
+              "name": "X-Signature",
+              "value": "={{$json.signature}}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{.body}}"
+      },
+      "id": "post-authenticated-failure",
+      "name": "Post Authenticated Failure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1760, 440]
+    },
+    {
+      "id": "openai-qualification-1",
+      "name": "OpenAI Strict Structured Output Attempt 1/4",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [880, 0],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.OPENAI_API_BASE_URL}}/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{$env.OPENAI_API_KEY}}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "{\"model\":\"={{$env.OPENAI_QUALIFICATION_MODEL}}\",\"messages\":[{\"role\":\"system\",\"content\":\"={{$json.promptText}}\"},{\"role\":\"user\",\"content\":\"={{JSON.stringify($items('Get Qualification Context')[0].json)}}\"}],\"response_format\":{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"lead_qualification_interpretation\",\"strict\":true,\"schema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"serviceMatch\",\"buyingIntent\",\"problemClarity\",\"urgency\",\"decisionMakerSignal\",\"requestSummary\",\"explicitBudgetText\",\"explicitTimelineText\",\"explicitServiceText\",\"redFlags\",\"confidence\"],\"properties\":{\"serviceMatch\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"buyingIntent\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"problemClarity\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"urgency\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"decisionMakerSignal\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\",\"UNKNOWN\"]},\"requestSummary\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":1000},\"explicitBudgetText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitTimelineText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitServiceText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"redFlags\":{\"type\":\"array\",\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"enum\":[\"POSSIBLE_BUDGET_CONFLICT\",\"POSSIBLE_TIMELINE_CONFLICT\",\"POSSIBLE_SERVICE_MISMATCH\",\"UNCLEAR_BUSINESS_CONTEXT\",\"POSSIBLE_NON_SALES_REQUEST\",\"POSSIBLE_SPAM\"]}},\"confidence\":{\"type\":\"number\",\"minimum\":0,\"maximum\":1}}}}}}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "openai-qualification-classify-1",
+      "name": "OpenAI Strict Structured Output Classify Failure 1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [260, 1],
+      "parameters": {
+        "jsCode": "const error = $json.error || {};\nconst message = String(error.message || $json.message || 'OpenAI provider request failed');\nconst explicitStatus = Number(error.httpCode || error.statusCode || error.status || $json.statusCode || $json.status || 0);\nconst statusFromMessage = message.match(/(?:status code|HTTP)\\s*(?:is\\s*)?(\\d{3})/i);\nconst status = explicitStatus || Number(statusFromMessage?.[1] || 0);\nconst headers = error.headers || error.response?.headers || $json.headers || {};\nconst retryAfterValue = headers['retry-after'] ?? headers['Retry-After'];\nconst retryAfterSeconds = typeof retryAfterValue === 'string' && /^\\d+(?:\\.\\d+)?$/.test(retryAfterValue.trim()) ? Number(retryAfterValue.trim()) : null;\nconst fallbackMs = Number(($env.OPENAI_RETRY_DELAY_2_MS || 5000));\nconst retryDelayMs = retryAfterSeconds !== null && Number.isFinite(retryAfterSeconds) ? Math.min(retryAfterSeconds * 1000, fallbackMs) : fallbackMs;\nconst transientMessage = /timeout|timed out|connection reset|ECONNRESET|temporary network|network failure|socket hang up/i.test(message);\nconst retryableStatus = [408, 429, 500, 502, 503, 504].includes(status);\nconst retryable = retryableStatus || transientMessage;\nlet errorCode = 'OPENAI_PROVIDER_ERROR';\nif (status === 400) errorCode = 'PROVIDER_VALIDATION_ERROR';\nelse if (status === 401 || status === 403) errorCode = 'PROVIDER_AUTH_ERROR';\nelse if (status === 429) errorCode = 'OPENAI_RATE_LIMIT';\nelse if (status === 408 || transientMessage) errorCode = 'OPENAI_TIMEOUT';\nif (!retryable) throw new Error(errorCode + ': ' + message);\nreturn [{ json: { errorCode, failureMessage: message.replace(/[\\r\\n\\t]+/g, ' ').slice(0, 500), retryable, retryDelayMs, retryDelaySeconds: Math.max(0, retryDelayMs / 1000), providerAttempt: 1 } }];"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "openai-qualification-wait-1",
+      "name": "OpenAI Strict Structured Output Wait Before Attempt 2",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [880, 580],
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": "={{$json.retryDelaySeconds}}",
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "openai-qualification-2",
+      "name": "OpenAI Strict Structured Output Attempt 2/4",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1140, 0],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.OPENAI_API_BASE_URL}}/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{$env.OPENAI_API_KEY}}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "{\"model\":\"={{$env.OPENAI_QUALIFICATION_MODEL}}\",\"messages\":[{\"role\":\"system\",\"content\":\"={{$json.promptText}}\"},{\"role\":\"user\",\"content\":\"={{JSON.stringify($items('Get Qualification Context')[0].json)}}\"}],\"response_format\":{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"lead_qualification_interpretation\",\"strict\":true,\"schema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"serviceMatch\",\"buyingIntent\",\"problemClarity\",\"urgency\",\"decisionMakerSignal\",\"requestSummary\",\"explicitBudgetText\",\"explicitTimelineText\",\"explicitServiceText\",\"redFlags\",\"confidence\"],\"properties\":{\"serviceMatch\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"buyingIntent\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"problemClarity\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"urgency\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"decisionMakerSignal\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\",\"UNKNOWN\"]},\"requestSummary\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":1000},\"explicitBudgetText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitTimelineText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitServiceText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"redFlags\":{\"type\":\"array\",\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"enum\":[\"POSSIBLE_BUDGET_CONFLICT\",\"POSSIBLE_TIMELINE_CONFLICT\",\"POSSIBLE_SERVICE_MISMATCH\",\"UNCLEAR_BUSINESS_CONTEXT\",\"POSSIBLE_NON_SALES_REQUEST\",\"POSSIBLE_SPAM\"]}},\"confidence\":{\"type\":\"number\",\"minimum\":0,\"maximum\":1}}}}}}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "openai-qualification-classify-2",
+      "name": "OpenAI Strict Structured Output Classify Failure 2",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [260, 2],
+      "parameters": {
+        "jsCode": "const error = $json.error || {};\nconst message = String(error.message || $json.message || 'OpenAI provider request failed');\nconst explicitStatus = Number(error.httpCode || error.statusCode || error.status || $json.statusCode || $json.status || 0);\nconst statusFromMessage = message.match(/(?:status code|HTTP)\\s*(?:is\\s*)?(\\d{3})/i);\nconst status = explicitStatus || Number(statusFromMessage?.[1] || 0);\nconst headers = error.headers || error.response?.headers || $json.headers || {};\nconst retryAfterValue = headers['retry-after'] ?? headers['Retry-After'];\nconst retryAfterSeconds = typeof retryAfterValue === 'string' && /^\\d+(?:\\.\\d+)?$/.test(retryAfterValue.trim()) ? Number(retryAfterValue.trim()) : null;\nconst fallbackMs = Number(($env.OPENAI_RETRY_DELAY_3_MS || 30000));\nconst retryDelayMs = retryAfterSeconds !== null && Number.isFinite(retryAfterSeconds) ? Math.min(retryAfterSeconds * 1000, fallbackMs) : fallbackMs;\nconst transientMessage = /timeout|timed out|connection reset|ECONNRESET|temporary network|network failure|socket hang up/i.test(message);\nconst retryableStatus = [408, 429, 500, 502, 503, 504].includes(status);\nconst retryable = retryableStatus || transientMessage;\nlet errorCode = 'OPENAI_PROVIDER_ERROR';\nif (status === 400) errorCode = 'PROVIDER_VALIDATION_ERROR';\nelse if (status === 401 || status === 403) errorCode = 'PROVIDER_AUTH_ERROR';\nelse if (status === 429) errorCode = 'OPENAI_RATE_LIMIT';\nelse if (status === 408 || transientMessage) errorCode = 'OPENAI_TIMEOUT';\nif (!retryable) throw new Error(errorCode + ': ' + message);\nreturn [{ json: { errorCode, failureMessage: message.replace(/[\\r\\n\\t]+/g, ' ').slice(0, 500), retryable, retryDelayMs, retryDelaySeconds: Math.max(0, retryDelayMs / 1000), providerAttempt: 2 } }];"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "openai-qualification-wait-2",
+      "name": "OpenAI Strict Structured Output Wait Before Attempt 3",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [1140, 580],
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": "={{$json.retryDelaySeconds}}",
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "openai-qualification-3",
+      "name": "OpenAI Strict Structured Output Attempt 3/4",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1400, 0],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.OPENAI_API_BASE_URL}}/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{$env.OPENAI_API_KEY}}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "{\"model\":\"={{$env.OPENAI_QUALIFICATION_MODEL}}\",\"messages\":[{\"role\":\"system\",\"content\":\"={{$json.promptText}}\"},{\"role\":\"user\",\"content\":\"={{JSON.stringify($items('Get Qualification Context')[0].json)}}\"}],\"response_format\":{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"lead_qualification_interpretation\",\"strict\":true,\"schema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"serviceMatch\",\"buyingIntent\",\"problemClarity\",\"urgency\",\"decisionMakerSignal\",\"requestSummary\",\"explicitBudgetText\",\"explicitTimelineText\",\"explicitServiceText\",\"redFlags\",\"confidence\"],\"properties\":{\"serviceMatch\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"buyingIntent\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"problemClarity\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"urgency\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"decisionMakerSignal\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\",\"UNKNOWN\"]},\"requestSummary\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":1000},\"explicitBudgetText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitTimelineText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitServiceText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"redFlags\":{\"type\":\"array\",\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"enum\":[\"POSSIBLE_BUDGET_CONFLICT\",\"POSSIBLE_TIMELINE_CONFLICT\",\"POSSIBLE_SERVICE_MISMATCH\",\"UNCLEAR_BUSINESS_CONTEXT\",\"POSSIBLE_NON_SALES_REQUEST\",\"POSSIBLE_SPAM\"]}},\"confidence\":{\"type\":\"number\",\"minimum\":0,\"maximum\":1}}}}}}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "openai-qualification-classify-3",
+      "name": "OpenAI Strict Structured Output Classify Failure 3",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [260, 3],
+      "parameters": {
+        "jsCode": "const error = $json.error || {};\nconst message = String(error.message || $json.message || 'OpenAI provider request failed');\nconst explicitStatus = Number(error.httpCode || error.statusCode || error.status || $json.statusCode || $json.status || 0);\nconst statusFromMessage = message.match(/(?:status code|HTTP)\\s*(?:is\\s*)?(\\d{3})/i);\nconst status = explicitStatus || Number(statusFromMessage?.[1] || 0);\nconst headers = error.headers || error.response?.headers || $json.headers || {};\nconst retryAfterValue = headers['retry-after'] ?? headers['Retry-After'];\nconst retryAfterSeconds = typeof retryAfterValue === 'string' && /^\\d+(?:\\.\\d+)?$/.test(retryAfterValue.trim()) ? Number(retryAfterValue.trim()) : null;\nconst fallbackMs = Number(($env.OPENAI_RETRY_DELAY_4_MS || 120000));\nconst retryDelayMs = retryAfterSeconds !== null && Number.isFinite(retryAfterSeconds) ? Math.min(retryAfterSeconds * 1000, fallbackMs) : fallbackMs;\nconst transientMessage = /timeout|timed out|connection reset|ECONNRESET|temporary network|network failure|socket hang up/i.test(message);\nconst retryableStatus = [408, 429, 500, 502, 503, 504].includes(status);\nconst retryable = retryableStatus || transientMessage;\nlet errorCode = 'OPENAI_PROVIDER_ERROR';\nif (status === 400) errorCode = 'PROVIDER_VALIDATION_ERROR';\nelse if (status === 401 || status === 403) errorCode = 'PROVIDER_AUTH_ERROR';\nelse if (status === 429) errorCode = 'OPENAI_RATE_LIMIT';\nelse if (status === 408 || transientMessage) errorCode = 'OPENAI_TIMEOUT';\nif (!retryable) throw new Error(errorCode + ': ' + message);\nreturn [{ json: { errorCode, failureMessage: message.replace(/[\\r\\n\\t]+/g, ' ').slice(0, 500), retryable, retryDelayMs, retryDelaySeconds: Math.max(0, retryDelayMs / 1000), providerAttempt: 3 } }];"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "openai-qualification-wait-3",
+      "name": "OpenAI Strict Structured Output Wait Before Attempt 4",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [1400, 580],
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": "={{$json.retryDelaySeconds}}",
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "openai-qualification-4",
+      "name": "OpenAI Strict Structured Output Attempt 4/4",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1660, 0],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.OPENAI_API_BASE_URL}}/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{$env.OPENAI_API_KEY}}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "{\"model\":\"={{$env.OPENAI_QUALIFICATION_MODEL}}\",\"messages\":[{\"role\":\"system\",\"content\":\"={{$json.promptText}}\"},{\"role\":\"user\",\"content\":\"={{JSON.stringify($items('Get Qualification Context')[0].json)}}\"}],\"response_format\":{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"lead_qualification_interpretation\",\"strict\":true,\"schema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"serviceMatch\",\"buyingIntent\",\"problemClarity\",\"urgency\",\"decisionMakerSignal\",\"requestSummary\",\"explicitBudgetText\",\"explicitTimelineText\",\"explicitServiceText\",\"redFlags\",\"confidence\"],\"properties\":{\"serviceMatch\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"buyingIntent\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"problemClarity\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"urgency\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"decisionMakerSignal\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\",\"UNKNOWN\"]},\"requestSummary\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":1000},\"explicitBudgetText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitTimelineText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitServiceText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"redFlags\":{\"type\":\"array\",\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"enum\":[\"POSSIBLE_BUDGET_CONFLICT\",\"POSSIBLE_TIMELINE_CONFLICT\",\"POSSIBLE_SERVICE_MISMATCH\",\"UNCLEAR_BUSINESS_CONTEXT\",\"POSSIBLE_NON_SALES_REQUEST\",\"POSSIBLE_SPAM\"]}},\"confidence\":{\"type\":\"number\",\"minimum\":0,\"maximum\":1}}}}}}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "openai-qualification-classify-4",
+      "name": "OpenAI Strict Structured Output Classify Failure 4",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [260, 4],
+      "parameters": {
+        "jsCode": "const error = $json.error || {};\nconst message = String(error.message || $json.message || 'OpenAI provider request failed');\nconst explicitStatus = Number(error.httpCode || error.statusCode || error.status || $json.statusCode || $json.status || 0);\nconst statusFromMessage = message.match(/(?:status code|HTTP)\\s*(?:is\\s*)?(\\d{3})/i);\nconst status = explicitStatus || Number(statusFromMessage?.[1] || 0);\nconst headers = error.headers || error.response?.headers || $json.headers || {};\nconst retryAfterValue = headers['retry-after'] ?? headers['Retry-After'];\nconst retryAfterSeconds = typeof retryAfterValue === 'string' && /^\\d+(?:\\.\\d+)?$/.test(retryAfterValue.trim()) ? Number(retryAfterValue.trim()) : null;\nconst fallbackMs = Number(120000);\nconst retryDelayMs = retryAfterSeconds !== null && Number.isFinite(retryAfterSeconds) ? Math.min(retryAfterSeconds * 1000, fallbackMs) : fallbackMs;\nconst transientMessage = /timeout|timed out|connection reset|ECONNRESET|temporary network|network failure|socket hang up/i.test(message);\nconst retryableStatus = [408, 429, 500, 502, 503, 504].includes(status);\nconst retryable = retryableStatus || transientMessage;\nlet errorCode = 'OPENAI_PROVIDER_ERROR';\nif (status === 400) errorCode = 'PROVIDER_VALIDATION_ERROR';\nelse if (status === 401 || status === 403) errorCode = 'PROVIDER_AUTH_ERROR';\nelse if (status === 429) errorCode = 'OPENAI_RATE_LIMIT';\nelse if (status === 408 || transientMessage) errorCode = 'OPENAI_TIMEOUT';\nreturn [{ json: { errorCode, failureMessage: message.replace(/[\\r\\n\\t]+/g, ' ').slice(0, 500), retryable, retryDelayMs, retryDelaySeconds: Math.max(0, retryDelayMs / 1000), providerAttempt: 4 } }];"
+      }
+    },
+    {
+      "id": "validate-ai-output-1",
+      "name": "Validate AI Interpretation Attempt 1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1920, 0],
+      "parameters": {
+        "jsCode": "const interpretation = $json.choices?.[0]?.message?.content;\nif (!interpretation) throw new Error('INVALID_AI_OUTPUT');\nconst parsed = typeof interpretation === 'string' ? JSON.parse(interpretation) : interpretation;\nconst enumValues = { serviceMatch: ['HIGH','MEDIUM','LOW'], buyingIntent: ['HIGH','MEDIUM','LOW'], problemClarity: ['HIGH','MEDIUM','LOW'], urgency: ['HIGH','MEDIUM','LOW'], decisionMakerSignal: ['HIGH','MEDIUM','LOW','UNKNOWN'] };\nfor (const [field, values] of Object.entries(enumValues)) if (!values.includes(parsed[field])) throw new Error('INVALID_AI_OUTPUT');\nif (typeof parsed.requestSummary !== 'string' || parsed.requestSummary.trim().length < 1 || parsed.requestSummary.trim().length > 1000) throw new Error('INVALID_AI_OUTPUT');\nfor (const field of ['explicitBudgetText','explicitTimelineText','explicitServiceText']) if (parsed[field] !== null && (typeof parsed[field] !== 'string' || parsed[field].trim().length < 1 || parsed[field].trim().length > 500)) throw new Error('INVALID_AI_OUTPUT');\nconst allowedFlags = ['POSSIBLE_BUDGET_CONFLICT','POSSIBLE_TIMELINE_CONFLICT','POSSIBLE_SERVICE_MISMATCH','UNCLEAR_BUSINESS_CONTEXT','POSSIBLE_NON_SALES_REQUEST','POSSIBLE_SPAM'];\nif (!Array.isArray(parsed.redFlags) || parsed.redFlags.some(flag => !allowedFlags.includes(flag)) || new Set(parsed.redFlags).size !== parsed.redFlags.length) throw new Error('INVALID_AI_OUTPUT');\nif (typeof parsed.confidence !== 'number' || parsed.confidence < 0 || parsed.confidence > 1) throw new Error('INVALID_AI_OUTPUT');\nreturn [{ json: { ...parsed, requestSummary: parsed.requestSummary.trim(), explicitBudgetText: parsed.explicitBudgetText === null ? null : parsed.explicitBudgetText.trim(), explicitTimelineText: parsed.explicitTimelineText === null ? null : parsed.explicitTimelineText.trim(), explicitServiceText: parsed.explicitServiceText === null ? null : parsed.explicitServiceText.trim(), redFlags: [...parsed.redFlags].sort(), aiModel: $env.OPENAI_QUALIFICATION_MODEL, promptVersion: $env.LEAD_QUALIFICATION_PROMPT_VERSION, leadId: $('Validate Trigger HMAC and DTO').first().json.leadId, workflowRunId: $('Validate Trigger HMAC and DTO').first().json.workflowRunId, attemptNumber: $('Validate Trigger HMAC and DTO').first().json.attemptNumber } }];"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "openai-qualification-schema-retry-1",
+      "name": "OpenAI Strict Structured Output Schema Retry Attempt 1/4",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [880, 900],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.OPENAI_API_BASE_URL}}/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{$env.OPENAI_API_KEY}}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "{\"model\":\"={{$env.OPENAI_QUALIFICATION_MODEL}}\",\"messages\":[{\"role\":\"system\",\"content\":\"={{$json.promptText}}\"},{\"role\":\"user\",\"content\":\"={{JSON.stringify($items('Get Qualification Context')[0].json)}}\"}],\"response_format\":{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"lead_qualification_interpretation\",\"strict\":true,\"schema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"serviceMatch\",\"buyingIntent\",\"problemClarity\",\"urgency\",\"decisionMakerSignal\",\"requestSummary\",\"explicitBudgetText\",\"explicitTimelineText\",\"explicitServiceText\",\"redFlags\",\"confidence\"],\"properties\":{\"serviceMatch\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"buyingIntent\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"problemClarity\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"urgency\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"decisionMakerSignal\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\",\"UNKNOWN\"]},\"requestSummary\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":1000},\"explicitBudgetText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitTimelineText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitServiceText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"redFlags\":{\"type\":\"array\",\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"enum\":[\"POSSIBLE_BUDGET_CONFLICT\",\"POSSIBLE_TIMELINE_CONFLICT\",\"POSSIBLE_SERVICE_MISMATCH\",\"UNCLEAR_BUSINESS_CONTEXT\",\"POSSIBLE_NON_SALES_REQUEST\",\"POSSIBLE_SPAM\"]}},\"confidence\":{\"type\":\"number\",\"minimum\":0,\"maximum\":1}}}}}}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "openai-qualification-schema-retry-classify-1",
+      "name": "OpenAI Strict Structured Output Schema Retry Classify Failure 1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1160, 1],
+      "parameters": {
+        "jsCode": "const error = $json.error || {};\nconst message = String(error.message || $json.message || 'OpenAI provider request failed');\nconst explicitStatus = Number(error.httpCode || error.statusCode || error.status || $json.statusCode || $json.status || 0);\nconst statusFromMessage = message.match(/(?:status code|HTTP)\\s*(?:is\\s*)?(\\d{3})/i);\nconst status = explicitStatus || Number(statusFromMessage?.[1] || 0);\nconst headers = error.headers || error.response?.headers || $json.headers || {};\nconst retryAfterValue = headers['retry-after'] ?? headers['Retry-After'];\nconst retryAfterSeconds = typeof retryAfterValue === 'string' && /^\\d+(?:\\.\\d+)?$/.test(retryAfterValue.trim()) ? Number(retryAfterValue.trim()) : null;\nconst fallbackMs = Number(($env.OPENAI_RETRY_DELAY_2_MS || 5000));\nconst retryDelayMs = retryAfterSeconds !== null && Number.isFinite(retryAfterSeconds) ? Math.min(retryAfterSeconds * 1000, fallbackMs) : fallbackMs;\nconst transientMessage = /timeout|timed out|connection reset|ECONNRESET|temporary network|network failure|socket hang up/i.test(message);\nconst retryableStatus = [408, 429, 500, 502, 503, 504].includes(status);\nconst retryable = retryableStatus || transientMessage;\nlet errorCode = 'OPENAI_PROVIDER_ERROR';\nif (status === 400) errorCode = 'PROVIDER_VALIDATION_ERROR';\nelse if (status === 401 || status === 403) errorCode = 'PROVIDER_AUTH_ERROR';\nelse if (status === 429) errorCode = 'OPENAI_RATE_LIMIT';\nelse if (status === 408 || transientMessage) errorCode = 'OPENAI_TIMEOUT';\nif (!retryable) throw new Error(errorCode + ': ' + message);\nreturn [{ json: { errorCode, failureMessage: message.replace(/[\\r\\n\\t]+/g, ' ').slice(0, 500), retryable, retryDelayMs, retryDelaySeconds: Math.max(0, retryDelayMs / 1000), providerAttempt: 1 } }];"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "openai-qualification-schema-retry-wait-1",
+      "name": "OpenAI Strict Structured Output Schema Retry Wait Before Attempt 2",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [880, 1480],
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": "={{$json.retryDelaySeconds}}",
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "openai-qualification-schema-retry-2",
+      "name": "OpenAI Strict Structured Output Schema Retry Attempt 2/4",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1140, 900],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.OPENAI_API_BASE_URL}}/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{$env.OPENAI_API_KEY}}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "{\"model\":\"={{$env.OPENAI_QUALIFICATION_MODEL}}\",\"messages\":[{\"role\":\"system\",\"content\":\"={{$json.promptText}}\"},{\"role\":\"user\",\"content\":\"={{JSON.stringify($items('Get Qualification Context')[0].json)}}\"}],\"response_format\":{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"lead_qualification_interpretation\",\"strict\":true,\"schema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"serviceMatch\",\"buyingIntent\",\"problemClarity\",\"urgency\",\"decisionMakerSignal\",\"requestSummary\",\"explicitBudgetText\",\"explicitTimelineText\",\"explicitServiceText\",\"redFlags\",\"confidence\"],\"properties\":{\"serviceMatch\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"buyingIntent\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"problemClarity\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"urgency\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"decisionMakerSignal\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\",\"UNKNOWN\"]},\"requestSummary\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":1000},\"explicitBudgetText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitTimelineText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitServiceText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"redFlags\":{\"type\":\"array\",\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"enum\":[\"POSSIBLE_BUDGET_CONFLICT\",\"POSSIBLE_TIMELINE_CONFLICT\",\"POSSIBLE_SERVICE_MISMATCH\",\"UNCLEAR_BUSINESS_CONTEXT\",\"POSSIBLE_NON_SALES_REQUEST\",\"POSSIBLE_SPAM\"]}},\"confidence\":{\"type\":\"number\",\"minimum\":0,\"maximum\":1}}}}}}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "openai-qualification-schema-retry-classify-2",
+      "name": "OpenAI Strict Structured Output Schema Retry Classify Failure 2",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1160, 2],
+      "parameters": {
+        "jsCode": "const error = $json.error || {};\nconst message = String(error.message || $json.message || 'OpenAI provider request failed');\nconst explicitStatus = Number(error.httpCode || error.statusCode || error.status || $json.statusCode || $json.status || 0);\nconst statusFromMessage = message.match(/(?:status code|HTTP)\\s*(?:is\\s*)?(\\d{3})/i);\nconst status = explicitStatus || Number(statusFromMessage?.[1] || 0);\nconst headers = error.headers || error.response?.headers || $json.headers || {};\nconst retryAfterValue = headers['retry-after'] ?? headers['Retry-After'];\nconst retryAfterSeconds = typeof retryAfterValue === 'string' && /^\\d+(?:\\.\\d+)?$/.test(retryAfterValue.trim()) ? Number(retryAfterValue.trim()) : null;\nconst fallbackMs = Number(($env.OPENAI_RETRY_DELAY_3_MS || 30000));\nconst retryDelayMs = retryAfterSeconds !== null && Number.isFinite(retryAfterSeconds) ? Math.min(retryAfterSeconds * 1000, fallbackMs) : fallbackMs;\nconst transientMessage = /timeout|timed out|connection reset|ECONNRESET|temporary network|network failure|socket hang up/i.test(message);\nconst retryableStatus = [408, 429, 500, 502, 503, 504].includes(status);\nconst retryable = retryableStatus || transientMessage;\nlet errorCode = 'OPENAI_PROVIDER_ERROR';\nif (status === 400) errorCode = 'PROVIDER_VALIDATION_ERROR';\nelse if (status === 401 || status === 403) errorCode = 'PROVIDER_AUTH_ERROR';\nelse if (status === 429) errorCode = 'OPENAI_RATE_LIMIT';\nelse if (status === 408 || transientMessage) errorCode = 'OPENAI_TIMEOUT';\nif (!retryable) throw new Error(errorCode + ': ' + message);\nreturn [{ json: { errorCode, failureMessage: message.replace(/[\\r\\n\\t]+/g, ' ').slice(0, 500), retryable, retryDelayMs, retryDelaySeconds: Math.max(0, retryDelayMs / 1000), providerAttempt: 2 } }];"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "openai-qualification-schema-retry-wait-2",
+      "name": "OpenAI Strict Structured Output Schema Retry Wait Before Attempt 3",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [1140, 1480],
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": "={{$json.retryDelaySeconds}}",
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "openai-qualification-schema-retry-3",
+      "name": "OpenAI Strict Structured Output Schema Retry Attempt 3/4",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1400, 900],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.OPENAI_API_BASE_URL}}/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{$env.OPENAI_API_KEY}}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "{\"model\":\"={{$env.OPENAI_QUALIFICATION_MODEL}}\",\"messages\":[{\"role\":\"system\",\"content\":\"={{$json.promptText}}\"},{\"role\":\"user\",\"content\":\"={{JSON.stringify($items('Get Qualification Context')[0].json)}}\"}],\"response_format\":{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"lead_qualification_interpretation\",\"strict\":true,\"schema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"serviceMatch\",\"buyingIntent\",\"problemClarity\",\"urgency\",\"decisionMakerSignal\",\"requestSummary\",\"explicitBudgetText\",\"explicitTimelineText\",\"explicitServiceText\",\"redFlags\",\"confidence\"],\"properties\":{\"serviceMatch\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"buyingIntent\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"problemClarity\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"urgency\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"decisionMakerSignal\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\",\"UNKNOWN\"]},\"requestSummary\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":1000},\"explicitBudgetText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitTimelineText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitServiceText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"redFlags\":{\"type\":\"array\",\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"enum\":[\"POSSIBLE_BUDGET_CONFLICT\",\"POSSIBLE_TIMELINE_CONFLICT\",\"POSSIBLE_SERVICE_MISMATCH\",\"UNCLEAR_BUSINESS_CONTEXT\",\"POSSIBLE_NON_SALES_REQUEST\",\"POSSIBLE_SPAM\"]}},\"confidence\":{\"type\":\"number\",\"minimum\":0,\"maximum\":1}}}}}}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "openai-qualification-schema-retry-classify-3",
+      "name": "OpenAI Strict Structured Output Schema Retry Classify Failure 3",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1160, 3],
+      "parameters": {
+        "jsCode": "const error = $json.error || {};\nconst message = String(error.message || $json.message || 'OpenAI provider request failed');\nconst explicitStatus = Number(error.httpCode || error.statusCode || error.status || $json.statusCode || $json.status || 0);\nconst statusFromMessage = message.match(/(?:status code|HTTP)\\s*(?:is\\s*)?(\\d{3})/i);\nconst status = explicitStatus || Number(statusFromMessage?.[1] || 0);\nconst headers = error.headers || error.response?.headers || $json.headers || {};\nconst retryAfterValue = headers['retry-after'] ?? headers['Retry-After'];\nconst retryAfterSeconds = typeof retryAfterValue === 'string' && /^\\d+(?:\\.\\d+)?$/.test(retryAfterValue.trim()) ? Number(retryAfterValue.trim()) : null;\nconst fallbackMs = Number(($env.OPENAI_RETRY_DELAY_4_MS || 120000));\nconst retryDelayMs = retryAfterSeconds !== null && Number.isFinite(retryAfterSeconds) ? Math.min(retryAfterSeconds * 1000, fallbackMs) : fallbackMs;\nconst transientMessage = /timeout|timed out|connection reset|ECONNRESET|temporary network|network failure|socket hang up/i.test(message);\nconst retryableStatus = [408, 429, 500, 502, 503, 504].includes(status);\nconst retryable = retryableStatus || transientMessage;\nlet errorCode = 'OPENAI_PROVIDER_ERROR';\nif (status === 400) errorCode = 'PROVIDER_VALIDATION_ERROR';\nelse if (status === 401 || status === 403) errorCode = 'PROVIDER_AUTH_ERROR';\nelse if (status === 429) errorCode = 'OPENAI_RATE_LIMIT';\nelse if (status === 408 || transientMessage) errorCode = 'OPENAI_TIMEOUT';\nif (!retryable) throw new Error(errorCode + ': ' + message);\nreturn [{ json: { errorCode, failureMessage: message.replace(/[\\r\\n\\t]+/g, ' ').slice(0, 500), retryable, retryDelayMs, retryDelaySeconds: Math.max(0, retryDelayMs / 1000), providerAttempt: 3 } }];"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "openai-qualification-schema-retry-wait-3",
+      "name": "OpenAI Strict Structured Output Schema Retry Wait Before Attempt 4",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [1400, 1480],
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": "={{$json.retryDelaySeconds}}",
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "openai-qualification-schema-retry-4",
+      "name": "OpenAI Strict Structured Output Schema Retry Attempt 4/4",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1660, 900],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.OPENAI_API_BASE_URL}}/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{$env.OPENAI_API_KEY}}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "{\"model\":\"={{$env.OPENAI_QUALIFICATION_MODEL}}\",\"messages\":[{\"role\":\"system\",\"content\":\"={{$json.promptText}}\"},{\"role\":\"user\",\"content\":\"={{JSON.stringify($items('Get Qualification Context')[0].json)}}\"}],\"response_format\":{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"lead_qualification_interpretation\",\"strict\":true,\"schema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"serviceMatch\",\"buyingIntent\",\"problemClarity\",\"urgency\",\"decisionMakerSignal\",\"requestSummary\",\"explicitBudgetText\",\"explicitTimelineText\",\"explicitServiceText\",\"redFlags\",\"confidence\"],\"properties\":{\"serviceMatch\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"buyingIntent\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"problemClarity\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"urgency\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"decisionMakerSignal\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\",\"UNKNOWN\"]},\"requestSummary\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":1000},\"explicitBudgetText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitTimelineText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitServiceText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"redFlags\":{\"type\":\"array\",\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"enum\":[\"POSSIBLE_BUDGET_CONFLICT\",\"POSSIBLE_TIMELINE_CONFLICT\",\"POSSIBLE_SERVICE_MISMATCH\",\"UNCLEAR_BUSINESS_CONTEXT\",\"POSSIBLE_NON_SALES_REQUEST\",\"POSSIBLE_SPAM\"]}},\"confidence\":{\"type\":\"number\",\"minimum\":0,\"maximum\":1}}}}}}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "openai-qualification-schema-retry-classify-4",
+      "name": "OpenAI Strict Structured Output Schema Retry Classify Failure 4",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1160, 4],
+      "parameters": {
+        "jsCode": "const error = $json.error || {};\nconst message = String(error.message || $json.message || 'OpenAI provider request failed');\nconst explicitStatus = Number(error.httpCode || error.statusCode || error.status || $json.statusCode || $json.status || 0);\nconst statusFromMessage = message.match(/(?:status code|HTTP)\\s*(?:is\\s*)?(\\d{3})/i);\nconst status = explicitStatus || Number(statusFromMessage?.[1] || 0);\nconst headers = error.headers || error.response?.headers || $json.headers || {};\nconst retryAfterValue = headers['retry-after'] ?? headers['Retry-After'];\nconst retryAfterSeconds = typeof retryAfterValue === 'string' && /^\\d+(?:\\.\\d+)?$/.test(retryAfterValue.trim()) ? Number(retryAfterValue.trim()) : null;\nconst fallbackMs = Number(120000);\nconst retryDelayMs = retryAfterSeconds !== null && Number.isFinite(retryAfterSeconds) ? Math.min(retryAfterSeconds * 1000, fallbackMs) : fallbackMs;\nconst transientMessage = /timeout|timed out|connection reset|ECONNRESET|temporary network|network failure|socket hang up/i.test(message);\nconst retryableStatus = [408, 429, 500, 502, 503, 504].includes(status);\nconst retryable = retryableStatus || transientMessage;\nlet errorCode = 'OPENAI_PROVIDER_ERROR';\nif (status === 400) errorCode = 'PROVIDER_VALIDATION_ERROR';\nelse if (status === 401 || status === 403) errorCode = 'PROVIDER_AUTH_ERROR';\nelse if (status === 429) errorCode = 'OPENAI_RATE_LIMIT';\nelse if (status === 408 || transientMessage) errorCode = 'OPENAI_TIMEOUT';\nreturn [{ json: { errorCode, failureMessage: message.replace(/[\\r\\n\\t]+/g, ' ').slice(0, 500), retryable, retryDelayMs, retryDelaySeconds: Math.max(0, retryDelayMs / 1000), providerAttempt: 4 } }];"
+      }
+    },
+    {
+      "id": "validate-ai-output-schema-retry-2",
+      "name": "Validate AI Interpretation Schema Retry Attempt 2",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1920, 900],
+      "parameters": {
+        "jsCode": "const interpretation = $json.choices?.[0]?.message?.content;\nif (!interpretation) throw new Error('INVALID_AI_OUTPUT');\nconst parsed = typeof interpretation === 'string' ? JSON.parse(interpretation) : interpretation;\nconst enumValues = { serviceMatch: ['HIGH','MEDIUM','LOW'], buyingIntent: ['HIGH','MEDIUM','LOW'], problemClarity: ['HIGH','MEDIUM','LOW'], urgency: ['HIGH','MEDIUM','LOW'], decisionMakerSignal: ['HIGH','MEDIUM','LOW','UNKNOWN'] };\nfor (const [field, values] of Object.entries(enumValues)) if (!values.includes(parsed[field])) throw new Error('INVALID_AI_OUTPUT');\nif (typeof parsed.requestSummary !== 'string' || parsed.requestSummary.trim().length < 1 || parsed.requestSummary.trim().length > 1000) throw new Error('INVALID_AI_OUTPUT');\nfor (const field of ['explicitBudgetText','explicitTimelineText','explicitServiceText']) if (parsed[field] !== null && (typeof parsed[field] !== 'string' || parsed[field].trim().length < 1 || parsed[field].trim().length > 500)) throw new Error('INVALID_AI_OUTPUT');\nconst allowedFlags = ['POSSIBLE_BUDGET_CONFLICT','POSSIBLE_TIMELINE_CONFLICT','POSSIBLE_SERVICE_MISMATCH','UNCLEAR_BUSINESS_CONTEXT','POSSIBLE_NON_SALES_REQUEST','POSSIBLE_SPAM'];\nif (!Array.isArray(parsed.redFlags) || parsed.redFlags.some(flag => !allowedFlags.includes(flag)) || new Set(parsed.redFlags).size !== parsed.redFlags.length) throw new Error('INVALID_AI_OUTPUT');\nif (typeof parsed.confidence !== 'number' || parsed.confidence < 0 || parsed.confidence > 1) throw new Error('INVALID_AI_OUTPUT');\nreturn [{ json: { ...parsed, requestSummary: parsed.requestSummary.trim(), explicitBudgetText: parsed.explicitBudgetText === null ? null : parsed.explicitBudgetText.trim(), explicitTimelineText: parsed.explicitTimelineText === null ? null : parsed.explicitTimelineText.trim(), explicitServiceText: parsed.explicitServiceText === null ? null : parsed.explicitServiceText.trim(), redFlags: [...parsed.redFlags].sort(), aiModel: $env.OPENAI_QUALIFICATION_MODEL, promptVersion: $env.LEAD_QUALIFICATION_PROMPT_VERSION, leadId: $('Validate Trigger HMAC and DTO').first().json.leadId, workflowRunId: $('Validate Trigger HMAC and DTO').first().json.workflowRunId, attemptNumber: $('Validate Trigger HMAC and DTO').first().json.attemptNumber } }];"
+      },
+      "onError": "continueErrorOutput"
+    }
+  ],
+  "connections": {
+    "Authenticated Trigger": {
+      "main": [
+        [
+          {
+            "node": "Validate Trigger HMAC and DTO",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Trigger HMAC and DTO": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge Accepted Trigger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acknowledge Accepted Trigger": {
+      "main": [
+        [
+          {
+            "node": "Sign Qualification Context Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign Qualification Context Request": {
+      "main": [
+        [
+          {
+            "node": "Get Qualification Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Qualification Context": {
+      "main": [
+        [
+          {
+            "node": "Read Versioned Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sign Qualification Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Versioned Prompt": {
+      "main": [
+        [
+          {
+            "node": "Extract Prompt Text",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sign Qualification Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Prompt Text": {
+      "main": [
+        [
+          {
+            "node": "OpenAI Strict Structured Output Attempt 1/4",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sign Qualification Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign Qualification Result": {
+      "main": [
+        [
+          {
+            "node": "Post Authenticated Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign Qualification Failure": {
+      "main": [
+        [
+          {
+            "node": "Post Authenticated Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Strict Structured Output Attempt 1/4": {
+      "main": [
+        [
+          {
+            "node": "Validate AI Interpretation Attempt 1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "OpenAI Strict Structured Output Classify Failure 1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Strict Structured Output Classify Failure 1": {
+      "main": [
+        [
+          {
+            "node": "OpenAI Strict Structured Output Wait Before Attempt 2",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sign Qualification Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Strict Structured Output Wait Before Attempt 2": {
+      "main": [
+        [
+          {
+            "node": "OpenAI Strict Structured Output Attempt 2/4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Strict Structured Output Attempt 2/4": {
+      "main": [
+        [
+          {
+            "node": "Validate AI Interpretation Attempt 1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "OpenAI Strict Structured Output Classify Failure 2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Strict Structured Output Classify Failure 2": {
+      "main": [
+        [
+          {
+            "node": "OpenAI Strict Structured Output Wait Before Attempt 3",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sign Qualification Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Strict Structured Output Wait Before Attempt 3": {
+      "main": [
+        [
+          {
+            "node": "OpenAI Strict Structured Output Attempt 3/4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Strict Structured Output Attempt 3/4": {
+      "main": [
+        [
+          {
+            "node": "Validate AI Interpretation Attempt 1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "OpenAI Strict Structured Output Classify Failure 3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Strict Structured Output Classify Failure 3": {
+      "main": [
+        [
+          {
+            "node": "OpenAI Strict Structured Output Wait Before Attempt 4",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sign Qualification Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Strict Structured Output Wait Before Attempt 4": {
+      "main": [
+        [
+          {
+            "node": "OpenAI Strict Structured Output Attempt 4/4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Strict Structured Output Attempt 4/4": {
+      "main": [
+        [
+          {
+            "node": "Validate AI Interpretation Attempt 1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "OpenAI Strict Structured Output Classify Failure 4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Strict Structured Output Classify Failure 4": {
+      "main": [
+        [
+          {
+            "node": "Sign Qualification Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate AI Interpretation Attempt 1": {
+      "main": [
+        [
+          {
+            "node": "Sign Qualification Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "OpenAI Strict Structured Output Schema Retry Attempt 1/4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Strict Structured Output Schema Retry Attempt 1/4": {
+      "main": [
+        [
+          {
+            "node": "Validate AI Interpretation Schema Retry Attempt 2",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "OpenAI Strict Structured Output Schema Retry Classify Failure 1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Strict Structured Output Schema Retry Classify Failure 1": {
+      "main": [
+        [
+          {
+            "node": "OpenAI Strict Structured Output Schema Retry Wait Before Attempt 2",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sign Qualification Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Strict Structured Output Schema Retry Wait Before Attempt 2": {
+      "main": [
+        [
+          {
+            "node": "OpenAI Strict Structured Output Schema Retry Attempt 2/4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Strict Structured Output Schema Retry Attempt 2/4": {
+      "main": [
+        [
+          {
+            "node": "Validate AI Interpretation Schema Retry Attempt 2",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "OpenAI Strict Structured Output Schema Retry Classify Failure 2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Strict Structured Output Schema Retry Classify Failure 2": {
+      "main": [
+        [
+          {
+            "node": "OpenAI Strict Structured Output Schema Retry Wait Before Attempt 3",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sign Qualification Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Strict Structured Output Schema Retry Wait Before Attempt 3": {
+      "main": [
+        [
+          {
+            "node": "OpenAI Strict Structured Output Schema Retry Attempt 3/4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Strict Structured Output Schema Retry Attempt 3/4": {
+      "main": [
+        [
+          {
+            "node": "Validate AI Interpretation Schema Retry Attempt 2",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "OpenAI Strict Structured Output Schema Retry Classify Failure 3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Strict Structured Output Schema Retry Classify Failure 3": {
+      "main": [
+        [
+          {
+            "node": "OpenAI Strict Structured Output Schema Retry Wait Before Attempt 4",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sign Qualification Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Strict Structured Output Schema Retry Wait Before Attempt 4": {
+      "main": [
+        [
+          {
+            "node": "OpenAI Strict Structured Output Schema Retry Attempt 4/4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Strict Structured Output Schema Retry Attempt 4/4": {
+      "main": [
+        [
+          {
+            "node": "Validate AI Interpretation Schema Retry Attempt 2",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "OpenAI Strict Structured Output Schema Retry Classify Failure 4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Strict Structured Output Schema Retry Classify Failure 4": {
+      "main": [
+        [
+          {
+            "node": "Sign Qualification Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate AI Interpretation Schema Retry Attempt 2": {
+      "main": [
+        [
+          {
+            "node": "Sign Qualification Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sign Qualification Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "versionId": "lead-qualification-v1",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [],
+  "id": "lead-qualification-v1"
+}

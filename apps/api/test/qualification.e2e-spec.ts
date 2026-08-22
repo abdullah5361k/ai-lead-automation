@@ -5,6 +5,8 @@ import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
 import { ApiExceptionFilter } from '../src/common/http/api-exception.filter';
+import { captureRawBody } from '../src/common/http/raw-body';
+import { createSignedHeaders } from '../src/common/service-auth/hmac';
 import { PrismaService } from '../src/prisma/prisma.service';
 
 const description = 'Need an inbound automation system for our sales team.';
@@ -39,8 +41,6 @@ function interpretation(overrides: Record<string, unknown> = {}): Record<string,
     explicitServiceText: 'automation',
     redFlags: [],
     confidence: 0.9,
-    aiModel: 'test-qualification-model',
-    promptVersion: 'lead-qualification-v1',
     ...overrides,
   };
 }
@@ -52,7 +52,7 @@ describe('Milestone 2 qualification callback', () => {
   async function createApp() {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
     const nestApp = moduleRef.createNestApplication();
-    nestApp.use(json({ limit: '16kb' }));
+    nestApp.use(json({ limit: '16kb', verify: captureRawBody }));
     nestApp.useGlobalFilters(new ApiExceptionFilter());
     nestApp.useGlobalPipes(
       new ValidationPipe({
@@ -82,15 +82,29 @@ describe('Milestone 2 qualification callback', () => {
   }
 
   async function callback(workflowId: string, overrides: Record<string, unknown> = {}) {
+    const { payload: payloadOverride, ...envelopeOverrides } = overrides;
+    const envelope = {
+      type: 'AI_QUALIFICATION_COMPLETED',
+      externalExecutionId: 'fixture-execution-1',
+      attemptNumber: 1,
+      aiModel: 'test-qualification-model',
+      promptVersion: 'lead-qualification-v1',
+      payload: { ...interpretation(), ...(payloadOverride as Record<string, unknown> | undefined) },
+      ...envelopeOverrides,
+    };
+    const body = JSON.stringify(envelope);
+    const headers = createSignedHeaders(
+      'POST',
+      '/internal/workflows/' + workflowId + '/result',
+      Buffer.from(body),
+      'test-n8n-to-nestjs-secret',
+      'n8n',
+    );
     return request(app.getHttpServer())
       .post('/internal/workflows/' + workflowId + '/result')
-      .send({
-        type: 'AI_QUALIFICATION_COMPLETED',
-        externalExecutionId: 'fixture-execution-1',
-        attemptNumber: 1,
-        payload: interpretation(),
-        ...overrides,
-      });
+      .set(headers as unknown as Record<string, string>)
+      .set('content-type', 'application/json')
+      .send(body);
   }
 
   beforeAll(async () => {
@@ -224,7 +238,7 @@ describe('Milestone 2 qualification callback', () => {
   it('rejects provider provenance mismatch', async () => {
     const { workflowId } = await createRunningLead();
     const response = await callback(workflowId, {
-      payload: interpretation({ aiModel: 'wrong-model' }),
+      aiModel: 'wrong-model',
     });
     expect(response.status).toBe(400);
     expect(response.body.error.code).toBe('INVALID_WORKFLOW_RESULT');
