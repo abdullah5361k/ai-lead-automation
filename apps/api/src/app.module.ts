@@ -5,6 +5,7 @@ import Joi from 'joi';
 import { HealthModule } from './health/health.module';
 import { LeadsModule } from './leads/leads.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { QualificationModule } from './qualification/qualification.module';
 
 @Module({
   imports: [
@@ -19,6 +20,9 @@ import { PrismaModule } from './prisma/prisma.module';
         ALLOWED_ORIGIN: Joi.string()
           .uri({ scheme: ['http', 'https'] })
           .required(),
+        OPENAI_QUALIFICATION_MODEL: Joi.string().min(1).required(),
+        LEAD_QUALIFICATION_PROMPT_VERSION: Joi.string().min(1).required(),
+        QUALIFICATION_RULES_VERSION: Joi.string().min(1).required(),
       }),
       validationOptions: {
         abortEarly: false,
@@ -28,6 +32,7 @@ import { PrismaModule } from './prisma/prisma.module';
     PrismaModule,
     HealthModule,
     LeadsModule,
+    QualificationModule,
   ],
 })
 export class AppModule {}

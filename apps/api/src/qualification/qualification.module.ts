@@ -1,0 +1,21 @@
+import { Module } from '@nestjs/common';
+import { SystemClock } from '../leads/domain/clock';
+import { CompanyFitService } from './domain/company-fit.service';
+import { ContradictionService } from './domain/contradiction.service';
+import { QualificationEvaluationService } from './domain/qualification-evaluation.service';
+import { QualificationScoringService } from './domain/qualification-scoring.service';
+import { QualificationController } from './qualification.controller';
+import { QualificationService } from './qualification.service';
+
+@Module({
+  controllers: [QualificationController],
+  providers: [
+    SystemClock,
+    CompanyFitService,
+    ContradictionService,
+    QualificationEvaluationService,
+    QualificationScoringService,
+    QualificationService,
+  ],
+})
+export class QualificationModule {}

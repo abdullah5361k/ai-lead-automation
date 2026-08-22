@@ -56,6 +56,8 @@ describe('POST /api/leads', () => {
   });
 
   beforeEach(async () => {
+    await prisma.qualificationFlag.deleteMany();
+    await prisma.leadQualification.deleteMany();
     await prisma.auditLog.deleteMany();
     await prisma.workflowRun.deleteMany();
     await prisma.lead.deleteMany();

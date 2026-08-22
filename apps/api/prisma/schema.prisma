@@ -97,8 +97,51 @@ enum AuditActorType {
 enum AuditEventType {
   LEAD_CREATED
   EXACT_DUPLICATE_DETECTED
+  AI_ANALYSIS_COMPLETED
+  QUALIFICATION_CALCULATED
+  QUALIFICATION_FLAG_CREATED
+  HUMAN_REVIEW_REQUESTED
 
   @@map("audit_event_type")
+}
+
+enum SignalLevel {
+  HIGH
+  MEDIUM
+  LOW
+
+  @@map("signal_level")
+}
+
+enum DecisionMakerSignal {
+  HIGH
+  MEDIUM
+  LOW
+  UNKNOWN
+
+  @@map("decision_maker_signal")
+}
+
+enum QualificationFlagType {
+  LOW_AI_CONFIDENCE
+  POTENTIAL_DUPLICATE
+  SERVICE_SELECTION_MISMATCH
+  CONFLICTING_BUDGET_INFORMATION
+  CONFLICTING_TIMELINE_INFORMATION
+  UNCLEAR_BUSINESS_CONTEXT
+  POTENTIAL_SPAM
+  NON_SALES_REQUEST
+  INVALID_AI_OUTPUT
+
+  @@map("qualification_flag_type")
+}
+
+enum QualificationFlagSeverity {
+  INFO
+  WARNING
+  REVIEW_REQUIRED
+
+  @@map("qualification_flag_severity")
 }
 
 model Lead {
@@ -125,8 +168,10 @@ model Lead {
   createdAt              DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt              DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  workflowRuns WorkflowRun[]
-  auditLogs    AuditLog[]
+  workflowRuns        WorkflowRun[]
+  auditLogs           AuditLog[]
+  qualifications     LeadQualification[]
+  qualificationFlags QualificationFlag[]
 
   @@index([email])
   @@index([companyDomain])
@@ -173,4 +218,56 @@ model AuditLog {
 
   @@index([leadId, createdAt])
   @@map("audit_logs")
+}
+
+model LeadQualification {
+  id                        String               @id @default(uuid()) @db.Uuid
+  leadId                    String               @map("lead_id") @db.Uuid
+  serviceMatch              SignalLevel          @map("service_match")
+  buyingIntent              SignalLevel          @map("buying_intent")
+  problemClarity            SignalLevel          @map("problem_clarity")
+  urgency                   SignalLevel          @map("urgency")
+  decisionMakerSignal       DecisionMakerSignal  @map("decision_maker_signal")
+  requestSummary            String               @map("request_summary") @db.VarChar(1000)
+  explicitBudgetText        String?              @map("explicit_budget_text") @db.VarChar(500)
+  explicitTimelineText      String?              @map("explicit_timeline_text") @db.VarChar(500)
+  explicitServiceText       String?              @map("explicit_service_text") @db.VarChar(500)
+  aiConfidence              Float                @map("ai_confidence") @db.DoublePrecision
+  serviceFitScore           Int                  @map("service_fit_score") @db.SmallInt
+  budgetScore               Int                  @map("budget_score") @db.SmallInt
+  intentScore               Int                  @map("intent_score") @db.SmallInt
+  timelineScore             Int                  @map("timeline_score") @db.SmallInt
+  companyFitScore           Int                  @map("company_fit_score") @db.SmallInt
+  submissionQualityScore    Int                  @map("submission_quality_score") @db.SmallInt
+  totalScore                Int                  @map("total_score") @db.SmallInt
+  automatedTier             QualificationTier   @map("automated_tier")
+  aiModel                   String               @map("ai_model") @db.VarChar(255)
+  promptVersion             String               @map("prompt_version") @db.VarChar(255)
+  qualificationRulesVersion String               @map("qualification_rules_version") @db.VarChar(255)
+  createdAt                 DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  lead  Lead               @relation(fields: [leadId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  flags QualificationFlag[]
+
+  @@index([leadId, createdAt(sort: Desc)], map: "lead_qualifications_latest_idx")
+  @@map("lead_qualifications")
+}
+
+model QualificationFlag {
+  id              String                    @id @default(uuid()) @db.Uuid
+  leadId          String                    @map("lead_id") @db.Uuid
+  qualificationId String?                   @map("qualification_id") @db.Uuid
+  type            QualificationFlagType
+  severity        QualificationFlagSeverity
+  description     String                    @db.Text
+  resolved        Boolean                   @default(false)
+  resolvedBy      String?                   @map("resolved_by") @db.Uuid
+  resolvedAt      DateTime?                 @map("resolved_at") @db.Timestamptz(6)
+  createdAt       DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  lead          Lead               @relation(fields: [leadId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  qualification LeadQualification? @relation(fields: [qualificationId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@index([leadId, resolved], map: "qualification_flags_unresolved_idx")
+  @@map("qualification_flags")
 }

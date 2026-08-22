@@ -5,7 +5,7 @@ import {
   type ArgumentsHost,
   type ExceptionFilter,
 } from '@nestjs/common';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 
 interface ErrorResponse {
   error: {
@@ -18,23 +18,23 @@ interface ErrorResponse {
 @Catch()
 export class ApiExceptionFilter implements ExceptionFilter {
   catch(exception: unknown, host: ArgumentsHost): void {
-    const response = host.switchToHttp().getResponse<Response>();
+    const httpContext = host.switchToHttp();
+    const response = httpContext.getResponse<Response>();
+    const request = httpContext.getRequest<Request>();
 
     if (exception instanceof HttpException) {
       const status = exception.getStatus();
       const exceptionResponse = exception.getResponse();
       const details = this.getDetails(exceptionResponse);
+      const explicitCode = this.getCode(exceptionResponse);
       const message =
-        status === HttpStatus.BAD_REQUEST
+        status === HttpStatus.BAD_REQUEST && !explicitCode
           ? 'The request contains invalid fields.'
           : this.getMessage(exceptionResponse);
 
       response.status(status).json({
         error: {
-          code:
-            status === HttpStatus.BAD_REQUEST || status === HttpStatus.PAYLOAD_TOO_LARGE
-              ? 'VALIDATION_ERROR'
-              : 'INTERNAL_ERROR',
+          code: explicitCode ?? this.getDefaultCode(status, request.path),
           message,
           details,
         },
@@ -46,7 +46,7 @@ export class ApiExceptionFilter implements ExceptionFilter {
     if (parserException.type === 'entity.parse.failed') {
       response.status(HttpStatus.BAD_REQUEST).json({
         error: {
-          code: 'VALIDATION_ERROR',
+          code: this.getDefaultCode(HttpStatus.BAD_REQUEST, request.path),
           message: 'The request contains invalid fields.',
           details: [],
         },
@@ -81,6 +81,34 @@ export class ApiExceptionFilter implements ExceptionFilter {
 
     const details = (exceptionResponse as { message?: unknown }).message;
     return Array.isArray(details) ? details : [];
+  }
+
+  private getCode(exceptionResponse: string | object): string | undefined {
+    if (typeof exceptionResponse !== 'object' || exceptionResponse === null) {
+      return undefined;
+    }
+
+    const code = (exceptionResponse as { code?: unknown }).code;
+    return typeof code === 'string' ? code : undefined;
+  }
+
+  private getDefaultCode(status: number, requestPath?: string): string {
+    if (
+      status === HttpStatus.BAD_REQUEST &&
+      requestPath?.startsWith('/internal/workflows/') &&
+      requestPath.endsWith('/result')
+    ) {
+      return 'INVALID_WORKFLOW_RESULT';
+    }
+    if (status === HttpStatus.BAD_REQUEST || status === HttpStatus.PAYLOAD_TOO_LARGE) {
+      return 'VALIDATION_ERROR';
+    }
+    if (status === HttpStatus.UNAUTHORIZED) return 'UNAUTHORIZED';
+    if (status === HttpStatus.FORBIDDEN) return 'FORBIDDEN';
+    if (status === HttpStatus.NOT_FOUND) return 'NOT_FOUND';
+    if (status === HttpStatus.CONFLICT) return 'CONFLICT';
+    if (status === HttpStatus.TOO_MANY_REQUESTS) return 'RATE_LIMIT_EXCEEDED';
+    return 'INTERNAL_ERROR';
   }
 
   private getMessage(exceptionResponse: string | object): string {
