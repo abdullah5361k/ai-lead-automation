@@ -9,6 +9,7 @@ import { captureRawBody } from '../src/common/http/raw-body';
 import { createSignedHeaders } from '../src/common/service-auth/hmac';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { WorkflowDispatcherService } from '../src/workflows/workflow-dispatcher.service';
+import { WORKFLOW_VERSIONS, workflowIdempotencyKey } from '../src/workflows/workflow-definitions';
 
 describe('Milestone 3 workflow dispatcher', () => {
   let app: Awaited<ReturnType<typeof createApp>>;
@@ -184,6 +185,69 @@ describe('Milestone 3 workflow dispatcher', () => {
     await expect(prisma.workflowRun.count({ where: { leadId, status: 'RUNNING' } })).resolves.toBe(
       1,
     );
+  });
+
+  it('claims a CRM_SYNC run once while preserving DOWNSTREAM_PROCESSING', async () => {
+    const leadId = await createLead('dispatcher-crm@example.com');
+    await prisma.workflowRun.deleteMany({ where: { leadId } });
+    await prisma.lead.update({
+      where: { id: leadId },
+      data: { qualificationTier: 'HOT', finalScore: 90, processingStatus: 'DOWNSTREAM_PROCESSING' },
+    });
+    const idempotencyKey = workflowIdempotencyKey(leadId, 'CRM_SYNC', WORKFLOW_VERSIONS.CRM_SYNC);
+    const workflow = await prisma.workflowRun.create({
+      data: {
+        leadId,
+        workflowType: 'CRM_SYNC',
+        workflowVersion: WORKFLOW_VERSIONS.CRM_SYNC,
+        status: 'PENDING',
+        attemptCount: 0,
+        idempotencyKey,
+      },
+    });
+
+    const claims = await Promise.all([
+      dispatcher.claimPendingWorkflows(),
+      dispatcher.claimPendingWorkflows(),
+    ]);
+
+    expect(claims.flat().filter((claim) => claim.id === workflow.id)).toHaveLength(1);
+    await expect(
+      prisma.workflowRun.findUnique({
+        where: { id: workflow.id },
+        select: { status: true, attemptCount: true, workflowType: true },
+      }),
+    ).resolves.toEqual({ status: 'RUNNING', attemptCount: 1, workflowType: 'CRM_SYNC' });
+    await expect(
+      prisma.lead.findUnique({ where: { id: leadId }, select: { processingStatus: true } }),
+    ).resolves.toEqual({ processingStatus: 'DOWNSTREAM_PROCESSING' });
+  });
+
+  it('leaves unsupported future workflow types pending', async () => {
+    const leadId = await createLead('dispatcher-unsupported@example.com');
+    await prisma.workflowRun.deleteMany({ where: { leadId } });
+    const workflow = await prisma.workflowRun.create({
+      data: {
+        leadId,
+        workflowType: 'FOLLOW_UP_GENERATION',
+        workflowVersion: WORKFLOW_VERSIONS.FOLLOW_UP_GENERATION,
+        status: 'PENDING',
+        attemptCount: 0,
+        idempotencyKey: workflowIdempotencyKey(
+          leadId,
+          'FOLLOW_UP_GENERATION',
+          WORKFLOW_VERSIONS.FOLLOW_UP_GENERATION,
+        ),
+      },
+    });
+
+    expect(await dispatcher.claimPendingWorkflows()).toHaveLength(0);
+    await expect(
+      prisma.workflowRun.findUnique({
+        where: { id: workflow.id },
+        select: { status: true, attemptCount: true },
+      }),
+    ).resolves.toEqual({ status: 'PENDING', attemptCount: 0 });
   });
 
   it('marks a definitive trigger failure as FAILED and fails the lead', async () => {

@@ -6,6 +6,7 @@ import { QualificationEvaluationService } from './domain/qualification-evaluatio
 import { QualificationScoringService } from './domain/qualification-scoring.service';
 import { QualificationController } from './qualification.controller';
 import { QualificationService } from './qualification.service';
+import { CrmSyncService } from '../crm/crm-sync.service';
 
 @Module({
   controllers: [QualificationController],
@@ -15,6 +16,7 @@ import { QualificationService } from './qualification.service';
     ContradictionService,
     QualificationEvaluationService,
     QualificationScoringService,
+    CrmSyncService,
     QualificationService,
   ],
 })

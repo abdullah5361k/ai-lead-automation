@@ -26,6 +26,7 @@ import { WorkflowsModule } from './workflows/workflows.module';
         LEAD_QUALIFICATION_PROMPT_VERSION: Joi.string().min(1).required(),
         QUALIFICATION_RULES_VERSION: Joi.string().min(1).required(),
         N8N_QUALIFICATION_WEBHOOK_URL: Joi.string().uri().required(),
+        N8N_CRM_SYNC_WEBHOOK_URL: Joi.string().uri().required(),
         NESTJS_TO_N8N_SIGNING_SECRET: Joi.string().min(16).required(),
         N8N_TO_NESTJS_SIGNING_SECRET: Joi.string().min(16).required(),
         WORKFLOW_DISPATCH_INTERVAL_MS: Joi.number().integer().positive().default(2000),

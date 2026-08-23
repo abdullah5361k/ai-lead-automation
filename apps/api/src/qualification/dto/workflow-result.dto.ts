@@ -1,18 +1,19 @@
 import { DecisionMakerSignal, SignalLevel } from '@prisma/client';
-import { Transform, Type } from 'class-transformer';
+import { Transform } from 'class-transformer';
 import {
   ArrayUnique,
   IsArray,
   IsEnum,
   IsInt,
+  IsIn,
   IsNotEmpty,
   IsNumber,
+  IsObject,
   IsOptional,
   IsString,
   Length,
   Min,
   Max,
-  ValidateNested,
 } from 'class-validator';
 
 import { ADVISORY_RED_FLAGS } from '../domain/qualification-types';
@@ -77,10 +78,23 @@ export class AiQualificationPayloadDto {
   confidence!: number;
 }
 
-export class WorkflowResultDto {
+export class CrmSyncPayloadDto {
+  @Transform(({ value }) => trimString(value))
   @IsString()
   @IsNotEmpty()
-  type!: 'AI_QUALIFICATION_COMPLETED';
+  @Length(1, 255)
+  hubspotContactId!: string;
+
+  @Transform(({ value }) => (value === null ? null : trimString(value)))
+  @IsOptional()
+  @IsString()
+  @Length(1, 255)
+  hubspotCompanyId!: string | null;
+}
+
+export class WorkflowResultDto {
+  @IsIn(['AI_QUALIFICATION_COMPLETED', 'CRM_SYNC_COMPLETED'])
+  type!: 'AI_QUALIFICATION_COMPLETED' | 'CRM_SYNC_COMPLETED';
 
   @IsString()
   @IsNotEmpty()
@@ -92,18 +106,17 @@ export class WorkflowResultDto {
   attemptNumber!: number;
 
   @Transform(({ value }) => trimString(value))
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
   @Length(1, 255)
-  aiModel!: string;
+  aiModel?: string;
 
   @Transform(({ value }) => trimString(value))
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
   @Length(1, 255)
-  promptVersion!: string;
+  promptVersion?: string;
 
-  @ValidateNested()
-  @Type(() => AiQualificationPayloadDto)
-  payload!: AiQualificationPayloadDto;
+  @IsObject()
+  payload!: Record<string, unknown>;
 }

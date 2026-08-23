@@ -1,4 +1,4 @@
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -48,6 +48,68 @@ export class QualificationContextService {
       budgetRange: lead.budgetRange,
       timeline: lead.timeline,
       projectDescription: lead.projectDescription,
+    };
+  }
+
+  async getCrm(leadId: string) {
+    const lead = await this.prisma.lead.findUnique({
+      where: { id: leadId },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        email: true,
+        phone: true,
+        companyName: true,
+        companyDomain: true,
+        requestedService: true,
+        budgetRange: true,
+        timeline: true,
+        qualificationTier: true,
+        finalScore: true,
+        qualifications: {
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: { requestSummary: true },
+        },
+      },
+    });
+
+    if (!lead) {
+      throw new NotFoundException({
+        code: 'LEAD_NOT_FOUND',
+        message: 'The lead was not found.',
+        details: [],
+      });
+    }
+
+    if (
+      (lead.qualificationTier !== 'HOT' && lead.qualificationTier !== 'QUALIFIED') ||
+      lead.finalScore === null ||
+      lead.qualifications.length === 0
+    ) {
+      throw new ConflictException({
+        code: 'CONFLICT',
+        message: 'The lead is not eligible for CRM synchronization.',
+        details: [],
+      });
+    }
+
+    return {
+      leadId: lead.id,
+      firstName: lead.firstName,
+      lastName: lead.lastName,
+      email: lead.email,
+      phone: lead.phone,
+      companyName: lead.companyName,
+      companyDomain: lead.companyDomain,
+      requestedService: lead.requestedService,
+      budgetRange: lead.budgetRange,
+      timeline: lead.timeline,
+      qualificationTier: lead.qualificationTier,
+      finalScore: lead.finalScore,
+      requestSummary: lead.qualifications[0]!.requestSummary,
+      leadSource: 'AI Lead Automation Demo',
     };
   }
 }

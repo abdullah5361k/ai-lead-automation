@@ -5,6 +5,7 @@ import { SchedulerRegistry } from '@nestjs/schedule';
 
 import { createSignedHeaders, NESTJS_SERVICE_ID } from '../common/service-auth/hmac';
 import { PrismaService } from '../prisma/prisma.service';
+import type { DispatchableWorkflowType } from './workflow-definitions';
 
 function sanitizeMessage(value: string): string {
   return [...value]
@@ -19,6 +20,7 @@ function sanitizeMessage(value: string): string {
 interface ClaimedWorkflow {
   id: string;
   lead_id: string;
+  workflow_type: DispatchableWorkflowType;
   attempt_count: number;
 }
 
@@ -30,7 +32,7 @@ interface StaleWorkflow {
 @Injectable()
 export class WorkflowDispatcherService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(WorkflowDispatcherService.name);
-  private readonly intervalName = 'qualification-workflow-dispatcher';
+  private readonly intervalName = 'workflow-dispatcher';
 
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
@@ -74,9 +76,12 @@ export class WorkflowDispatcherService implements OnModuleInit, OnModuleDestroy 
 
     return this.prisma.$transaction(async (transaction) => {
       const workflows = await transaction.$queryRaw<ClaimedWorkflow[]>`
-        SELECT id, lead_id, attempt_count
+        SELECT id, lead_id, workflow_type, attempt_count
         FROM workflow_runs
-        WHERE workflow_type = 'LEAD_QUALIFICATION'::workflow_type
+        WHERE workflow_type IN (
+            'LEAD_QUALIFICATION'::workflow_type,
+            'CRM_SYNC'::workflow_type
+          )
           AND status = 'PENDING'::workflow_status
           AND attempt_count < ${maxAttempts}
         ORDER BY created_at ASC
@@ -99,7 +104,11 @@ export class WorkflowDispatcherService implements OnModuleInit, OnModuleDestroy 
         });
         await transaction.lead.update({
           where: { id: workflow.lead_id },
-          data: { processingStatus: 'PROCESSING', updatedAt: now },
+          data: {
+            processingStatus:
+              workflow.workflow_type === 'CRM_SYNC' ? 'DOWNSTREAM_PROCESSING' : 'PROCESSING',
+            updatedAt: now,
+          },
         });
       }
 
@@ -119,7 +128,11 @@ export class WorkflowDispatcherService implements OnModuleInit, OnModuleDestroy 
       }),
       'utf8',
     );
-    const url = this.config.getOrThrow<string>('N8N_QUALIFICATION_WEBHOOK_URL');
+    const urlConfigKey =
+      workflow.workflow_type === 'CRM_SYNC'
+        ? 'N8N_CRM_SYNC_WEBHOOK_URL'
+        : 'N8N_QUALIFICATION_WEBHOOK_URL';
+    const url = this.config.getOrThrow<string>(urlConfigKey);
     const parsed = new URL(url);
     const path = parsed.pathname;
     if (parsed.search || parsed.hash) {
@@ -213,7 +226,10 @@ export class WorkflowDispatcherService implements OnModuleInit, OnModuleDestroy 
       const stale = await transaction.$queryRaw<StaleWorkflow[]>`
         SELECT id, lead_id
         FROM workflow_runs
-        WHERE workflow_type = 'LEAD_QUALIFICATION'::workflow_type
+        WHERE workflow_type IN (
+            'LEAD_QUALIFICATION'::workflow_type,
+            'CRM_SYNC'::workflow_type
+          )
           AND status = 'RUNNING'::workflow_status
           AND started_at IS NOT NULL
           AND started_at <= ${staleBefore}

@@ -14,4 +14,9 @@ export class QualificationContextController {
   get(@Param('leadId', new ParseUUIDPipe()) leadId: string) {
     return this.context.get(leadId);
   }
+
+  @Get(':leadId/crm-context')
+  getCrm(@Param('leadId', new ParseUUIDPipe()) leadId: string) {
+    return this.context.getCrm(leadId);
+  }
 }

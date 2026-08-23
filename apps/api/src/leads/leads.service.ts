@@ -6,8 +6,7 @@ import type { CreateLeadDto } from './dto/create-lead.dto';
 import { createAdvisoryLockKey } from './domain/advisory-lock';
 import { SystemClock } from './domain/clock';
 import { normalizeLeadInput } from './domain/lead-normalization';
-
-const QUALIFICATION_WORKFLOW_VERSION = 'lead-qualification-v1';
+import { WORKFLOW_VERSIONS, workflowIdempotencyKey } from '../workflows/workflow-definitions';
 const EXACT_DUPLICATE_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export interface CreateLeadResult {
@@ -101,10 +100,14 @@ export class LeadsService {
         data: {
           leadId: lead.id,
           workflowType: 'LEAD_QUALIFICATION',
-          workflowVersion: QUALIFICATION_WORKFLOW_VERSION,
+          workflowVersion: WORKFLOW_VERSIONS.LEAD_QUALIFICATION,
           status: 'PENDING',
           attemptCount: 0,
-          idempotencyKey: `lead:${lead.id}:LEAD_QUALIFICATION:${QUALIFICATION_WORKFLOW_VERSION}`,
+          idempotencyKey: workflowIdempotencyKey(
+            lead.id,
+            'LEAD_QUALIFICATION',
+            WORKFLOW_VERSIONS.LEAD_QUALIFICATION,
+          ),
           createdAt: now,
           updatedAt: now,
         },

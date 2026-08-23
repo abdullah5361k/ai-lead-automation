@@ -97,7 +97,17 @@
     },
     {
       "parameters": {
-        "jsCode": "const crypto = require('crypto');\nconst input = $json;\nconst bodyObject = { type: 'AI_QUALIFICATION_COMPLETED', externalExecutionId: $execution.id, attemptNumber: input.attemptNumber, aiModel: input.aiModel, promptVersion: input.promptVersion, payload: { serviceMatch: input.serviceMatch, buyingIntent: input.buyingIntent, problemClarity: input.problemClarity, urgency: input.urgency, decisionMakerSignal: input.decisionMakerSignal, requestSummary: input.requestSummary, explicitBudgetText: input.explicitBudgetText ?? null, explicitTimelineText: input.explicitTimelineText ?? null, explicitServiceText: input.explicitServiceText ?? null, redFlags: [...input.redFlags].sort(), confidence: input.confidence } }\nconst body = JSON.stringify(bodyObject);\nconst path = `/internal/workflows/${input.workflowRunId}/result`;\nconst timestamp = Math.floor(Date.now()/1000).toString();\nconst requestId = crypto.randomUUID();\nconst hash = crypto.createHash('sha256').update(Buffer.from(body)).digest('hex');\nconst canonical = ['POST', path, timestamp, requestId, hash].join('\\n');\nconst signature = crypto.createHmac('sha256', $env.N8N_TO_NESTJS_SIGNING_SECRET).update(canonical).digest('hex');\nreturn [{ json: { body, path, requestId, timestamp, signature, workflowRunId: input.workflowRunId } }];"
+        "jsCode": "const context = $items('Get Qualification Context')[0].json;\nconst schema = { type: 'object', additionalProperties: false, required: ['serviceMatch', 'buyingIntent', 'problemClarity', 'urgency', 'decisionMakerSignal', 'requestSummary', 'explicitBudgetText', 'explicitTimelineText', 'explicitServiceText', 'redFlags', 'confidence'], properties: { serviceMatch: { type: 'string', enum: ['HIGH', 'MEDIUM', 'LOW'] }, buyingIntent: { type: 'string', enum: ['HIGH', 'MEDIUM', 'LOW'] }, problemClarity: { type: 'string', enum: ['HIGH', 'MEDIUM', 'LOW'] }, urgency: { type: 'string', enum: ['HIGH', 'MEDIUM', 'LOW'] }, decisionMakerSignal: { type: 'string', enum: ['HIGH', 'MEDIUM', 'LOW', 'UNKNOWN'] }, requestSummary: { type: 'string', minLength: 1, maxLength: 1000 }, explicitBudgetText: { type: ['string', 'null'], maxLength: 500 }, explicitTimelineText: { type: ['string', 'null'], maxLength: 500 }, explicitServiceText: { type: ['string', 'null'], maxLength: 500 }, redFlags: { type: 'array', uniqueItems: true, items: { type: 'string', enum: ['POSSIBLE_BUDGET_CONFLICT', 'POSSIBLE_TIMELINE_CONFLICT', 'POSSIBLE_SERVICE_MISMATCH', 'UNCLEAR_BUSINESS_CONTEXT', 'POSSIBLE_NON_SALES_REQUEST', 'POSSIBLE_SPAM'] } }, confidence: { type: 'number', minimum: 0, maximum: 1 } } };\nconst body = JSON.stringify({ model: $env.OPENAI_QUALIFICATION_MODEL, messages: [{ role: 'system', content: $json.promptText }, { role: 'user', content: JSON.stringify(context) }], response_format: { type: 'json_schema', json_schema: { name: 'lead_qualification_interpretation', strict: true, schema } } });\nreturn [{ json: { ...$json, openaiRequestBody: body } }];"
+      },
+      "id": "build-openai-request",
+      "name": "Build OpenAI Strict Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [880, 220]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst input = $json;\nconst bodyObject = { type: 'AI_QUALIFICATION_COMPLETED', externalExecutionId: String($execution.id), attemptNumber: input.attemptNumber, aiModel: input.aiModel, promptVersion: input.promptVersion, payload: { serviceMatch: input.serviceMatch, buyingIntent: input.buyingIntent, problemClarity: input.problemClarity, urgency: input.urgency, decisionMakerSignal: input.decisionMakerSignal, requestSummary: input.requestSummary, explicitBudgetText: input.explicitBudgetText ?? null, explicitTimelineText: input.explicitTimelineText ?? null, explicitServiceText: input.explicitServiceText ?? null, redFlags: [...input.redFlags].sort(), confidence: input.confidence } }\nconst body = JSON.stringify(bodyObject);\nconst path = `/internal/workflows/${input.workflowRunId}/result`;\nconst timestamp = Math.floor(Date.now()/1000).toString();\nconst requestId = crypto.randomUUID();\nconst hash = crypto.createHash('sha256').update(Buffer.from(body)).digest('hex');\nconst canonical = ['POST', path, timestamp, requestId, hash].join('\\n');\nconst signature = crypto.createHmac('sha256', $env.N8N_TO_NESTJS_SIGNING_SECRET).update(canonical).digest('hex');\nreturn [{ json: { body, path, requestId, timestamp, signature, workflowRunId: input.workflowRunId } }];"
       },
       "id": "sign-result",
       "name": "Sign Qualification Result",
@@ -203,7 +213,7 @@
         "sendBody": true,
         "contentType": "raw",
         "rawContentType": "application/json",
-        "body": "={{.body}}"
+        "body": "={{$json.body}}"
       },
       "id": "post-authenticated-failure",
       "name": "Post Authenticated Failure",
@@ -236,7 +246,7 @@
         "sendBody": true,
         "contentType": "raw",
         "rawContentType": "application/json",
-        "body": "{\"model\":\"={{$env.OPENAI_QUALIFICATION_MODEL}}\",\"messages\":[{\"role\":\"system\",\"content\":\"={{$json.promptText}}\"},{\"role\":\"user\",\"content\":\"={{JSON.stringify($items('Get Qualification Context')[0].json)}}\"}],\"response_format\":{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"lead_qualification_interpretation\",\"strict\":true,\"schema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"serviceMatch\",\"buyingIntent\",\"problemClarity\",\"urgency\",\"decisionMakerSignal\",\"requestSummary\",\"explicitBudgetText\",\"explicitTimelineText\",\"explicitServiceText\",\"redFlags\",\"confidence\"],\"properties\":{\"serviceMatch\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"buyingIntent\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"problemClarity\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"urgency\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"decisionMakerSignal\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\",\"UNKNOWN\"]},\"requestSummary\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":1000},\"explicitBudgetText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitTimelineText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitServiceText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"redFlags\":{\"type\":\"array\",\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"enum\":[\"POSSIBLE_BUDGET_CONFLICT\",\"POSSIBLE_TIMELINE_CONFLICT\",\"POSSIBLE_SERVICE_MISMATCH\",\"UNCLEAR_BUSINESS_CONTEXT\",\"POSSIBLE_NON_SALES_REQUEST\",\"POSSIBLE_SPAM\"]}},\"confidence\":{\"type\":\"number\",\"minimum\":0,\"maximum\":1}}}}}}",
+        "body": "={{$('Build OpenAI Strict Request').first().json.openaiRequestBody}}",
         "options": {
           "timeout": 30000
         }
@@ -291,7 +301,7 @@
         "sendBody": true,
         "contentType": "raw",
         "rawContentType": "application/json",
-        "body": "{\"model\":\"={{$env.OPENAI_QUALIFICATION_MODEL}}\",\"messages\":[{\"role\":\"system\",\"content\":\"={{$json.promptText}}\"},{\"role\":\"user\",\"content\":\"={{JSON.stringify($items('Get Qualification Context')[0].json)}}\"}],\"response_format\":{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"lead_qualification_interpretation\",\"strict\":true,\"schema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"serviceMatch\",\"buyingIntent\",\"problemClarity\",\"urgency\",\"decisionMakerSignal\",\"requestSummary\",\"explicitBudgetText\",\"explicitTimelineText\",\"explicitServiceText\",\"redFlags\",\"confidence\"],\"properties\":{\"serviceMatch\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"buyingIntent\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"problemClarity\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"urgency\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"decisionMakerSignal\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\",\"UNKNOWN\"]},\"requestSummary\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":1000},\"explicitBudgetText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitTimelineText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitServiceText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"redFlags\":{\"type\":\"array\",\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"enum\":[\"POSSIBLE_BUDGET_CONFLICT\",\"POSSIBLE_TIMELINE_CONFLICT\",\"POSSIBLE_SERVICE_MISMATCH\",\"UNCLEAR_BUSINESS_CONTEXT\",\"POSSIBLE_NON_SALES_REQUEST\",\"POSSIBLE_SPAM\"]}},\"confidence\":{\"type\":\"number\",\"minimum\":0,\"maximum\":1}}}}}}",
+        "body": "={{$('Build OpenAI Strict Request').first().json.openaiRequestBody}}",
         "options": {
           "timeout": 30000
         }
@@ -346,7 +356,7 @@
         "sendBody": true,
         "contentType": "raw",
         "rawContentType": "application/json",
-        "body": "{\"model\":\"={{$env.OPENAI_QUALIFICATION_MODEL}}\",\"messages\":[{\"role\":\"system\",\"content\":\"={{$json.promptText}}\"},{\"role\":\"user\",\"content\":\"={{JSON.stringify($items('Get Qualification Context')[0].json)}}\"}],\"response_format\":{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"lead_qualification_interpretation\",\"strict\":true,\"schema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"serviceMatch\",\"buyingIntent\",\"problemClarity\",\"urgency\",\"decisionMakerSignal\",\"requestSummary\",\"explicitBudgetText\",\"explicitTimelineText\",\"explicitServiceText\",\"redFlags\",\"confidence\"],\"properties\":{\"serviceMatch\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"buyingIntent\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"problemClarity\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"urgency\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"decisionMakerSignal\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\",\"UNKNOWN\"]},\"requestSummary\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":1000},\"explicitBudgetText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitTimelineText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitServiceText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"redFlags\":{\"type\":\"array\",\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"enum\":[\"POSSIBLE_BUDGET_CONFLICT\",\"POSSIBLE_TIMELINE_CONFLICT\",\"POSSIBLE_SERVICE_MISMATCH\",\"UNCLEAR_BUSINESS_CONTEXT\",\"POSSIBLE_NON_SALES_REQUEST\",\"POSSIBLE_SPAM\"]}},\"confidence\":{\"type\":\"number\",\"minimum\":0,\"maximum\":1}}}}}}",
+        "body": "={{$('Build OpenAI Strict Request').first().json.openaiRequestBody}}",
         "options": {
           "timeout": 30000
         }
@@ -401,7 +411,7 @@
         "sendBody": true,
         "contentType": "raw",
         "rawContentType": "application/json",
-        "body": "{\"model\":\"={{$env.OPENAI_QUALIFICATION_MODEL}}\",\"messages\":[{\"role\":\"system\",\"content\":\"={{$json.promptText}}\"},{\"role\":\"user\",\"content\":\"={{JSON.stringify($items('Get Qualification Context')[0].json)}}\"}],\"response_format\":{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"lead_qualification_interpretation\",\"strict\":true,\"schema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"serviceMatch\",\"buyingIntent\",\"problemClarity\",\"urgency\",\"decisionMakerSignal\",\"requestSummary\",\"explicitBudgetText\",\"explicitTimelineText\",\"explicitServiceText\",\"redFlags\",\"confidence\"],\"properties\":{\"serviceMatch\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"buyingIntent\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"problemClarity\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"urgency\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"decisionMakerSignal\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\",\"UNKNOWN\"]},\"requestSummary\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":1000},\"explicitBudgetText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitTimelineText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitServiceText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"redFlags\":{\"type\":\"array\",\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"enum\":[\"POSSIBLE_BUDGET_CONFLICT\",\"POSSIBLE_TIMELINE_CONFLICT\",\"POSSIBLE_SERVICE_MISMATCH\",\"UNCLEAR_BUSINESS_CONTEXT\",\"POSSIBLE_NON_SALES_REQUEST\",\"POSSIBLE_SPAM\"]}},\"confidence\":{\"type\":\"number\",\"minimum\":0,\"maximum\":1}}}}}}",
+        "body": "={{$('Build OpenAI Strict Request').first().json.openaiRequestBody}}",
         "options": {
           "timeout": 30000
         }
@@ -454,7 +464,7 @@
         "sendBody": true,
         "contentType": "raw",
         "rawContentType": "application/json",
-        "body": "{\"model\":\"={{$env.OPENAI_QUALIFICATION_MODEL}}\",\"messages\":[{\"role\":\"system\",\"content\":\"={{$json.promptText}}\"},{\"role\":\"user\",\"content\":\"={{JSON.stringify($items('Get Qualification Context')[0].json)}}\"}],\"response_format\":{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"lead_qualification_interpretation\",\"strict\":true,\"schema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"serviceMatch\",\"buyingIntent\",\"problemClarity\",\"urgency\",\"decisionMakerSignal\",\"requestSummary\",\"explicitBudgetText\",\"explicitTimelineText\",\"explicitServiceText\",\"redFlags\",\"confidence\"],\"properties\":{\"serviceMatch\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"buyingIntent\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"problemClarity\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"urgency\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"decisionMakerSignal\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\",\"UNKNOWN\"]},\"requestSummary\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":1000},\"explicitBudgetText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitTimelineText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitServiceText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"redFlags\":{\"type\":\"array\",\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"enum\":[\"POSSIBLE_BUDGET_CONFLICT\",\"POSSIBLE_TIMELINE_CONFLICT\",\"POSSIBLE_SERVICE_MISMATCH\",\"UNCLEAR_BUSINESS_CONTEXT\",\"POSSIBLE_NON_SALES_REQUEST\",\"POSSIBLE_SPAM\"]}},\"confidence\":{\"type\":\"number\",\"minimum\":0,\"maximum\":1}}}}}}",
+        "body": "={{$('Build OpenAI Strict Request').first().json.openaiRequestBody}}",
         "options": {
           "timeout": 30000
         }
@@ -509,7 +519,7 @@
         "sendBody": true,
         "contentType": "raw",
         "rawContentType": "application/json",
-        "body": "{\"model\":\"={{$env.OPENAI_QUALIFICATION_MODEL}}\",\"messages\":[{\"role\":\"system\",\"content\":\"={{$json.promptText}}\"},{\"role\":\"user\",\"content\":\"={{JSON.stringify($items('Get Qualification Context')[0].json)}}\"}],\"response_format\":{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"lead_qualification_interpretation\",\"strict\":true,\"schema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"serviceMatch\",\"buyingIntent\",\"problemClarity\",\"urgency\",\"decisionMakerSignal\",\"requestSummary\",\"explicitBudgetText\",\"explicitTimelineText\",\"explicitServiceText\",\"redFlags\",\"confidence\"],\"properties\":{\"serviceMatch\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"buyingIntent\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"problemClarity\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"urgency\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"decisionMakerSignal\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\",\"UNKNOWN\"]},\"requestSummary\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":1000},\"explicitBudgetText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitTimelineText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitServiceText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"redFlags\":{\"type\":\"array\",\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"enum\":[\"POSSIBLE_BUDGET_CONFLICT\",\"POSSIBLE_TIMELINE_CONFLICT\",\"POSSIBLE_SERVICE_MISMATCH\",\"UNCLEAR_BUSINESS_CONTEXT\",\"POSSIBLE_NON_SALES_REQUEST\",\"POSSIBLE_SPAM\"]}},\"confidence\":{\"type\":\"number\",\"minimum\":0,\"maximum\":1}}}}}}",
+        "body": "={{$('Build OpenAI Strict Request').first().json.openaiRequestBody}}",
         "options": {
           "timeout": 30000
         }
@@ -564,7 +574,7 @@
         "sendBody": true,
         "contentType": "raw",
         "rawContentType": "application/json",
-        "body": "{\"model\":\"={{$env.OPENAI_QUALIFICATION_MODEL}}\",\"messages\":[{\"role\":\"system\",\"content\":\"={{$json.promptText}}\"},{\"role\":\"user\",\"content\":\"={{JSON.stringify($items('Get Qualification Context')[0].json)}}\"}],\"response_format\":{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"lead_qualification_interpretation\",\"strict\":true,\"schema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"serviceMatch\",\"buyingIntent\",\"problemClarity\",\"urgency\",\"decisionMakerSignal\",\"requestSummary\",\"explicitBudgetText\",\"explicitTimelineText\",\"explicitServiceText\",\"redFlags\",\"confidence\"],\"properties\":{\"serviceMatch\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"buyingIntent\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"problemClarity\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"urgency\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"decisionMakerSignal\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\",\"UNKNOWN\"]},\"requestSummary\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":1000},\"explicitBudgetText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitTimelineText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitServiceText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"redFlags\":{\"type\":\"array\",\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"enum\":[\"POSSIBLE_BUDGET_CONFLICT\",\"POSSIBLE_TIMELINE_CONFLICT\",\"POSSIBLE_SERVICE_MISMATCH\",\"UNCLEAR_BUSINESS_CONTEXT\",\"POSSIBLE_NON_SALES_REQUEST\",\"POSSIBLE_SPAM\"]}},\"confidence\":{\"type\":\"number\",\"minimum\":0,\"maximum\":1}}}}}}",
+        "body": "={{$('Build OpenAI Strict Request').first().json.openaiRequestBody}}",
         "options": {
           "timeout": 30000
         }
@@ -619,7 +629,7 @@
         "sendBody": true,
         "contentType": "raw",
         "rawContentType": "application/json",
-        "body": "{\"model\":\"={{$env.OPENAI_QUALIFICATION_MODEL}}\",\"messages\":[{\"role\":\"system\",\"content\":\"={{$json.promptText}}\"},{\"role\":\"user\",\"content\":\"={{JSON.stringify($items('Get Qualification Context')[0].json)}}\"}],\"response_format\":{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"lead_qualification_interpretation\",\"strict\":true,\"schema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"serviceMatch\",\"buyingIntent\",\"problemClarity\",\"urgency\",\"decisionMakerSignal\",\"requestSummary\",\"explicitBudgetText\",\"explicitTimelineText\",\"explicitServiceText\",\"redFlags\",\"confidence\"],\"properties\":{\"serviceMatch\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"buyingIntent\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"problemClarity\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"urgency\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\"]},\"decisionMakerSignal\":{\"type\":\"string\",\"enum\":[\"HIGH\",\"MEDIUM\",\"LOW\",\"UNKNOWN\"]},\"requestSummary\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":1000},\"explicitBudgetText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitTimelineText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"explicitServiceText\":{\"type\":[\"string\",\"null\"],\"maxLength\":500},\"redFlags\":{\"type\":\"array\",\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"enum\":[\"POSSIBLE_BUDGET_CONFLICT\",\"POSSIBLE_TIMELINE_CONFLICT\",\"POSSIBLE_SERVICE_MISMATCH\",\"UNCLEAR_BUSINESS_CONTEXT\",\"POSSIBLE_NON_SALES_REQUEST\",\"POSSIBLE_SPAM\"]}},\"confidence\":{\"type\":\"number\",\"minimum\":0,\"maximum\":1}}}}}}",
+        "body": "={{$('Build OpenAI Strict Request').first().json.openaiRequestBody}}",
         "options": {
           "timeout": 30000
         }
@@ -733,7 +743,7 @@
       "main": [
         [
           {
-            "node": "OpenAI Strict Structured Output Attempt 1/4",
+            "node": "Build OpenAI Strict Request",
             "type": "main",
             "index": 0
           }
@@ -741,6 +751,17 @@
         [
           {
             "node": "Sign Qualification Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build OpenAI Strict Request": {
+      "main": [
+        [
+          {
+            "node": "OpenAI Strict Structured Output Attempt 1/4",
             "type": "main",
             "index": 0
           }

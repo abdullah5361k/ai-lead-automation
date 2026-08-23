@@ -3,11 +3,14 @@ import { ConfigService } from '@nestjs/config';
 import type { Prisma } from '@prisma/client';
 import type { WorkflowFailureDto } from './dto/workflow-failure.dto';
 import type { WorkflowResultDto } from './dto/workflow-result.dto';
+import { validateAiQualificationPayload } from './dto/workflow-payload-validation';
 import { SystemClock } from '../leads/domain/clock';
 import { PrismaService } from '../prisma/prisma.service';
 import { createQualificationFingerprint } from './domain/qualification-fingerprint';
 import { QualificationEvaluationService } from './domain/qualification-evaluation.service';
 import type { ValidatedAiInterpretation } from './domain/qualification-types';
+import { CrmSyncService } from '../crm/crm-sync.service';
+import { WORKFLOW_VERSIONS, workflowIdempotencyKey } from '../workflows/workflow-definitions';
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -50,20 +53,34 @@ export class QualificationService {
     @Inject(SystemClock) private readonly clock: SystemClock,
     @Inject(QualificationEvaluationService)
     private readonly evaluation: QualificationEvaluationService,
+    @Inject(CrmSyncService) private readonly crmSync: CrmSyncService,
   ) {}
 
   async acceptResult(
     workflowRunId: string,
     result: WorkflowResultDto,
   ): Promise<QualificationCallbackResult> {
+    if (result.type === 'CRM_SYNC_COMPLETED') {
+      return this.crmSync.acceptResult(workflowRunId, result);
+    }
     if (result.type !== 'AI_QUALIFICATION_COMPLETED') {
       fail(HttpStatus.BAD_REQUEST, 'INVALID_WORKFLOW_RESULT', 'Unsupported workflow result type.');
     }
 
+    if (!result.aiModel || !result.promptVersion) {
+      fail(
+        HttpStatus.BAD_REQUEST,
+        'INVALID_WORKFLOW_RESULT',
+        'Workflow provenance is required for qualification results.',
+      );
+    }
+    const aiModel = result.aiModel;
+    const promptVersion = result.promptVersion;
+
     const expectedModel = this.config.getOrThrow<string>('OPENAI_QUALIFICATION_MODEL');
     const expectedPrompt = this.config.getOrThrow<string>('LEAD_QUALIFICATION_PROMPT_VERSION');
     const rulesVersion = this.config.getOrThrow<string>('QUALIFICATION_RULES_VERSION');
-    if (result.aiModel !== expectedModel || result.promptVersion !== expectedPrompt) {
+    if (aiModel !== expectedModel || promptVersion !== expectedPrompt) {
       fail(
         HttpStatus.BAD_REQUEST,
         'INVALID_WORKFLOW_RESULT',
@@ -71,18 +88,19 @@ export class QualificationService {
       );
     }
 
+    const validatedPayload = validateAiQualificationPayload(result.payload);
     const interpretation: ValidatedAiInterpretation = {
-      serviceMatch: result.payload.serviceMatch,
-      buyingIntent: result.payload.buyingIntent,
-      problemClarity: result.payload.problemClarity,
-      urgency: result.payload.urgency,
-      decisionMakerSignal: result.payload.decisionMakerSignal,
-      requestSummary: result.payload.requestSummary,
-      explicitBudgetText: result.payload.explicitBudgetText ?? null,
-      explicitTimelineText: result.payload.explicitTimelineText ?? null,
-      explicitServiceText: result.payload.explicitServiceText ?? null,
-      redFlags: [...result.payload.redFlags],
-      confidence: result.payload.confidence,
+      serviceMatch: validatedPayload.serviceMatch,
+      buyingIntent: validatedPayload.buyingIntent,
+      problemClarity: validatedPayload.problemClarity,
+      urgency: validatedPayload.urgency,
+      decisionMakerSignal: validatedPayload.decisionMakerSignal,
+      requestSummary: validatedPayload.requestSummary,
+      explicitBudgetText: validatedPayload.explicitBudgetText ?? null,
+      explicitTimelineText: validatedPayload.explicitTimelineText ?? null,
+      explicitServiceText: validatedPayload.explicitServiceText ?? null,
+      redFlags: [...validatedPayload.redFlags],
+      confidence: validatedPayload.confidence,
     };
     const fingerprint = createQualificationFingerprint(interpretation);
     const now = this.clock.now();
@@ -150,8 +168,8 @@ export class QualificationService {
           submissionQualityScore: evaluation.score.submissionQualityScore,
           totalScore: evaluation.score.totalScore,
           automatedTier: evaluation.tier,
-          aiModel: result.aiModel,
-          promptVersion: result.promptVersion,
+          aiModel,
+          promptVersion,
           qualificationRulesVersion: rulesVersion,
           createdAt: now,
         },
@@ -244,6 +262,21 @@ export class QualificationService {
         },
       });
 
+      if (evaluation.tier === 'HOT' || evaluation.tier === 'QUALIFIED') {
+        await transaction.workflowRun.create({
+          data: {
+            leadId: lead.id,
+            workflowType: 'CRM_SYNC',
+            workflowVersion: WORKFLOW_VERSIONS.CRM_SYNC,
+            status: 'PENDING',
+            attemptCount: 0,
+            idempotencyKey: workflowIdempotencyKey(lead.id, 'CRM_SYNC', WORKFLOW_VERSIONS.CRM_SYNC),
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+      }
+
       return { accepted: true, duplicate: false };
     });
   }
@@ -262,6 +295,11 @@ export class QualificationService {
       'OPENAI_RATE_LIMIT',
       'OPENAI_PROVIDER_ERROR',
       'INVALID_AI_OUTPUT',
+      'HUBSPOT_TIMEOUT',
+      'HUBSPOT_RATE_LIMIT',
+      'HUBSPOT_PROVIDER_ERROR',
+      'HUBSPOT_AUTH_ERROR',
+      'HUBSPOT_VALIDATION_ERROR',
       'INTERNAL_API_UNAVAILABLE',
       'INTERNAL_API_AUTH_ERROR',
       'WORKFLOW_DISPATCH_FAILED',
@@ -279,7 +317,10 @@ export class QualificationService {
       if (!workflow) {
         fail(HttpStatus.NOT_FOUND, 'WORKFLOW_NOT_FOUND', 'Workflow run was not found.');
       }
-      if (workflow.workflow_type !== 'LEAD_QUALIFICATION') {
+      if (
+        workflow.workflow_type !== 'LEAD_QUALIFICATION' &&
+        workflow.workflow_type !== 'CRM_SYNC'
+      ) {
         fail(
           HttpStatus.BAD_REQUEST,
           'INVALID_WORKFLOW_RESULT',
