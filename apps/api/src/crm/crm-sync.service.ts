@@ -7,6 +7,7 @@ import { createCrmFingerprint } from './crm-sync-fingerprint';
 import { validateCrmSyncPayload } from '../qualification/dto/workflow-payload-validation';
 import type { WorkflowResultDto } from '../qualification/dto/workflow-result.dto';
 import { WORKFLOW_VERSIONS, workflowIdempotencyKey } from '../workflows/workflow-definitions';
+import { DownstreamCompletionService } from '../workflows/downstream-completion.service';
 
 type TransactionClient = Prisma.TransactionClient;
 
@@ -33,6 +34,8 @@ export class CrmSyncService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(SystemClock) private readonly clock: SystemClock,
+    @Inject(DownstreamCompletionService)
+    private readonly downstreamCompletion: DownstreamCompletionService,
   ) {}
 
   async acceptResult(workflowRunId: string, result: WorkflowResultDto): Promise<CrmCallbackResult> {
@@ -167,6 +170,8 @@ export class CrmSyncService {
         },
         update: {},
       });
+
+      await this.downstreamCompletion.evaluateInTransaction(transaction, lead.id, now);
 
       return { accepted: true, duplicate: false };
     });

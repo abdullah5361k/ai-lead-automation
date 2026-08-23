@@ -2,7 +2,12 @@ import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { HttpException, HttpStatus } from '@nestjs/common';
 
-import { AiQualificationPayloadDto, CrmSyncPayloadDto } from './workflow-result.dto';
+import {
+  AiQualificationPayloadDto,
+  CrmSyncPayloadDto,
+  FollowUpGeneratedPayloadDto,
+  SalesNotificationPayloadDto,
+} from './workflow-result.dto';
 
 function invalidPayload(): never {
   throw new HttpException(
@@ -39,4 +44,12 @@ export function validateAiQualificationPayload(payload: unknown): AiQualificatio
 
 export function validateCrmSyncPayload(payload: unknown): CrmSyncPayloadDto {
   return validatePayload(payload, CrmSyncPayloadDto);
+}
+
+export function validateFollowUpGeneratedPayload(payload: unknown): FollowUpGeneratedPayloadDto {
+  return validatePayload(payload, FollowUpGeneratedPayloadDto);
+}
+
+export function validateSalesNotificationPayload(payload: unknown): SalesNotificationPayloadDto {
+  return validatePayload(payload, SalesNotificationPayloadDto);
 }

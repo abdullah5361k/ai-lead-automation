@@ -7,8 +7,10 @@ import { QualificationScoringService } from './domain/qualification-scoring.serv
 import { QualificationController } from './qualification.controller';
 import { QualificationService } from './qualification.service';
 import { CrmSyncService } from '../crm/crm-sync.service';
+import { WorkflowsModule } from '../workflows/workflows.module';
 
 @Module({
+  imports: [WorkflowsModule],
   controllers: [QualificationController],
   providers: [
     SystemClock,

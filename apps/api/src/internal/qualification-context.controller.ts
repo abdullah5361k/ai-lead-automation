@@ -19,4 +19,14 @@ export class QualificationContextController {
   getCrm(@Param('leadId', new ParseUUIDPipe()) leadId: string) {
     return this.context.getCrm(leadId);
   }
+
+  @Get(':leadId/follow-up-context')
+  getFollowUp(@Param('leadId', new ParseUUIDPipe()) leadId: string) {
+    return this.context.getFollowUp(leadId);
+  }
+
+  @Get(':leadId/notification-context')
+  getNotification(@Param('leadId', new ParseUUIDPipe()) leadId: string) {
+    return this.context.getNotification(leadId);
+  }
 }

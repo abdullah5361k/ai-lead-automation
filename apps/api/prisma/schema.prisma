@@ -172,6 +172,7 @@ model Lead {
   auditLogs           AuditLog[]
   qualifications     LeadQualification[]
   qualificationFlags QualificationFlag[]
+  followUpDrafts    FollowUpDraft[]
 
   @@index([email])
   @@index([companyDomain])
@@ -200,9 +201,27 @@ model WorkflowRun {
   updatedAt           DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   lead Lead @relation(fields: [leadId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  followUpDraft FollowUpDraft?
 
   @@index([leadId, workflowType, status])
   @@map("workflow_runs")
+}
+
+model FollowUpDraft {
+  id                String      @id @default(uuid()) @db.Uuid
+  leadId            String      @map("lead_id") @db.Uuid
+  workflowRunId     String      @unique @map("workflow_run_id") @db.Uuid
+  subject           String      @db.VarChar(120)
+  body              String      @db.Text
+  aiModel           String      @map("ai_model") @db.VarChar(255)
+  promptVersion     String      @map("prompt_version") @db.VarChar(255)
+  createdAt         DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  lead        Lead        @relation(fields: [leadId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  workflowRun WorkflowRun @relation(fields: [workflowRunId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@map("follow_up_drafts")
 }
 
 model AuditLog {

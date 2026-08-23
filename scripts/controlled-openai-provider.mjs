@@ -21,6 +21,11 @@ const validInterpretation = {
   confidence: 0.95,
 };
 
+const validFollowUp = {
+  subject: 'Re: Your automation enquiry',
+  body: 'Thanks for sharing the details of your automation enquiry. We can review the requested scope and discuss the next steps with you.',
+};
+
 const server = createServer((request, response) => {
   if (request.method !== 'POST' || request.url !== '/v1/chat/completions') {
     response.writeHead(404).end();
@@ -34,7 +39,9 @@ const server = createServer((request, response) => {
   request.on('end', () => {
     calls += 1;
     const outcome = sequence[calls - 1] || sequence.at(-1) || 'success';
-    console.log(JSON.stringify({ calls, outcome, model: JSON.parse(body).model }));
+    const requestBody = JSON.parse(body);
+    const isFollowUp = requestBody.response_format?.json_schema?.name === 'lead_follow_up_draft';
+    console.log(JSON.stringify({ calls, outcome, model: requestBody.model, isFollowUp }));
     if (outcome === 'timeout') return;
     if (outcome === '503' || outcome === '500' || outcome === '429') {
       const status = Number(outcome);
@@ -45,7 +52,7 @@ const server = createServer((request, response) => {
     const content =
       outcome === 'schema-invalid'
         ? JSON.stringify({ invalid: true })
-        : JSON.stringify(validInterpretation);
+        : JSON.stringify(isFollowUp ? validFollowUp : validInterpretation);
     response.writeHead(200, { 'content-type': 'application/json' });
     response.end(JSON.stringify({ choices: [{ message: { content } }] }));
   });

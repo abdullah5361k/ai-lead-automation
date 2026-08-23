@@ -6,6 +6,7 @@ import { SchedulerRegistry } from '@nestjs/schedule';
 import { createSignedHeaders, NESTJS_SERVICE_ID } from '../common/service-auth/hmac';
 import { PrismaService } from '../prisma/prisma.service';
 import type { DispatchableWorkflowType } from './workflow-definitions';
+import { DownstreamCompletionService } from './downstream-completion.service';
 
 function sanitizeMessage(value: string): string {
   return [...value]
@@ -27,6 +28,7 @@ interface ClaimedWorkflow {
 interface StaleWorkflow {
   id: string;
   lead_id: string;
+  workflow_type: DispatchableWorkflowType;
 }
 
 @Injectable()
@@ -38,6 +40,8 @@ export class WorkflowDispatcherService implements OnModuleInit, OnModuleDestroy 
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(ConfigService) private readonly config: ConfigService,
     @Inject(SchedulerRegistry) private readonly scheduler: SchedulerRegistry,
+    @Inject(DownstreamCompletionService)
+    private readonly downstreamCompletion: DownstreamCompletionService,
   ) {}
 
   onModuleInit(): void {
@@ -79,8 +83,10 @@ export class WorkflowDispatcherService implements OnModuleInit, OnModuleDestroy 
         SELECT id, lead_id, workflow_type, attempt_count
         FROM workflow_runs
         WHERE workflow_type IN (
-            'LEAD_QUALIFICATION'::workflow_type,
-            'CRM_SYNC'::workflow_type
+          'LEAD_QUALIFICATION'::workflow_type,
+            'CRM_SYNC'::workflow_type,
+            'FOLLOW_UP_GENERATION'::workflow_type,
+            'SALES_NOTIFICATION'::workflow_type
           )
           AND status = 'PENDING'::workflow_status
           AND attempt_count < ${maxAttempts}
@@ -106,7 +112,9 @@ export class WorkflowDispatcherService implements OnModuleInit, OnModuleDestroy 
           where: { id: workflow.lead_id },
           data: {
             processingStatus:
-              workflow.workflow_type === 'CRM_SYNC' ? 'DOWNSTREAM_PROCESSING' : 'PROCESSING',
+              workflow.workflow_type === 'LEAD_QUALIFICATION'
+                ? 'PROCESSING'
+                : 'DOWNSTREAM_PROCESSING',
             updatedAt: now,
           },
         });
@@ -128,10 +136,12 @@ export class WorkflowDispatcherService implements OnModuleInit, OnModuleDestroy 
       }),
       'utf8',
     );
-    const urlConfigKey =
-      workflow.workflow_type === 'CRM_SYNC'
-        ? 'N8N_CRM_SYNC_WEBHOOK_URL'
-        : 'N8N_QUALIFICATION_WEBHOOK_URL';
+    const urlConfigKey = {
+      LEAD_QUALIFICATION: 'N8N_QUALIFICATION_WEBHOOK_URL',
+      CRM_SYNC: 'N8N_CRM_SYNC_WEBHOOK_URL',
+      FOLLOW_UP_GENERATION: 'N8N_FOLLOW_UP_WEBHOOK_URL',
+      SALES_NOTIFICATION: 'N8N_SALES_NOTIFICATION_WEBHOOK_URL',
+    }[workflow.workflow_type];
     const url = this.config.getOrThrow<string>(urlConfigKey);
     const parsed = new URL(url);
     const path = parsed.pathname;
@@ -195,10 +205,14 @@ export class WorkflowDispatcherService implements OnModuleInit, OnModuleDestroy 
           updatedAt: now,
         },
       });
-      await transaction.lead.update({
-        where: { id: current.leadId },
-        data: { processingStatus: 'FAILED', updatedAt: now },
-      });
+      if (workflow.workflow_type === 'LEAD_QUALIFICATION') {
+        await transaction.lead.update({
+          where: { id: current.leadId },
+          data: { processingStatus: 'FAILED', updatedAt: now },
+        });
+      } else {
+        await this.downstreamCompletion.evaluateInTransaction(transaction, current.leadId, now);
+      }
     });
   }
 
@@ -224,11 +238,13 @@ export class WorkflowDispatcherService implements OnModuleInit, OnModuleDestroy 
 
     await this.prisma.$transaction(async (transaction) => {
       const stale = await transaction.$queryRaw<StaleWorkflow[]>`
-        SELECT id, lead_id
+        SELECT id, lead_id, workflow_type
         FROM workflow_runs
         WHERE workflow_type IN (
-            'LEAD_QUALIFICATION'::workflow_type,
-            'CRM_SYNC'::workflow_type
+          'LEAD_QUALIFICATION'::workflow_type,
+            'CRM_SYNC'::workflow_type,
+            'FOLLOW_UP_GENERATION'::workflow_type,
+            'SALES_NOTIFICATION'::workflow_type
           )
           AND status = 'RUNNING'::workflow_status
           AND started_at IS NOT NULL
@@ -247,10 +263,14 @@ export class WorkflowDispatcherService implements OnModuleInit, OnModuleDestroy 
             updatedAt: now,
           },
         });
-        await transaction.lead.update({
-          where: { id: workflow.lead_id },
-          data: { processingStatus: 'FAILED', updatedAt: now },
-        });
+        if (workflow.workflow_type === 'LEAD_QUALIFICATION') {
+          await transaction.lead.update({
+            where: { id: workflow.lead_id },
+            data: { processingStatus: 'FAILED', updatedAt: now },
+          });
+        } else {
+          await this.downstreamCompletion.evaluateInTransaction(transaction, workflow.lead_id, now);
+        }
       }
     });
   }

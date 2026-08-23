@@ -40,6 +40,7 @@ describe('Milestone 3 workflow dispatcher', () => {
   });
 
   beforeEach(async () => {
+    await prisma.followUpDraft.deleteMany();
     await prisma.qualificationFlag.deleteMany();
     await prisma.leadQualification.deleteMany();
     await prisma.auditLog.deleteMany();
@@ -223,9 +224,13 @@ describe('Milestone 3 workflow dispatcher', () => {
     ).resolves.toEqual({ processingStatus: 'DOWNSTREAM_PROCESSING' });
   });
 
-  it('leaves unsupported future workflow types pending', async () => {
-    const leadId = await createLead('dispatcher-unsupported@example.com');
+  it('claims follow-up and sales workflows while preserving downstream processing', async () => {
+    const leadId = await createLead('dispatcher-follow-up@example.com');
     await prisma.workflowRun.deleteMany({ where: { leadId } });
+    await prisma.lead.update({
+      where: { id: leadId },
+      data: { qualificationTier: 'HOT', finalScore: 90, processingStatus: 'DOWNSTREAM_PROCESSING' },
+    });
     const workflow = await prisma.workflowRun.create({
       data: {
         leadId,
@@ -241,13 +246,17 @@ describe('Milestone 3 workflow dispatcher', () => {
       },
     });
 
-    expect(await dispatcher.claimPendingWorkflows()).toHaveLength(0);
+    const claims = await dispatcher.claimPendingWorkflows();
+    expect(claims).toEqual([expect.objectContaining({ id: workflow.id, attempt_count: 1 })]);
     await expect(
       prisma.workflowRun.findUnique({
         where: { id: workflow.id },
         select: { status: true, attemptCount: true },
       }),
-    ).resolves.toEqual({ status: 'PENDING', attemptCount: 0 });
+    ).resolves.toEqual({ status: 'RUNNING', attemptCount: 1 });
+    await expect(
+      prisma.lead.findUnique({ where: { id: leadId }, select: { processingStatus: true } }),
+    ).resolves.toEqual({ processingStatus: 'DOWNSTREAM_PROCESSING' });
   });
 
   it('marks a definitive trigger failure as FAILED and fails the lead', async () => {

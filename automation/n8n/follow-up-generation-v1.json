@@ -1,0 +1,558 @@
+{
+  "id": "follow-up-generation-v1",
+  "name": "follow-up-generation-v1",
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": true
+  },
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "follow-up-generation-v1",
+        "responseMode": "responseNode",
+        "options": { "rawBody": true, "responseMode": "responseNode" }
+      },
+      "id": "follow-up-trigger",
+      "name": "Authenticated Follow-Up Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 0],
+      "webhookId": "follow-up-generation-v1"
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst encoded = $input.first().binary?.data?.data;\nif (typeof encoded !== 'string') throw new Error('Trigger raw body unavailable');\nconst body = Buffer.from(encoded, 'base64');\nconst headers = $json.headers || {};\nconst timestamp = Number(headers['x-timestamp']);\nconst requestId = headers['x-request-id'];\nconst signature = headers['x-signature'];\nif (headers['x-service-id'] !== 'nestjs-api' || !requestId || !signature || !Number.isSafeInteger(timestamp)) throw new Error('Invalid trigger authentication');\nif (Math.abs(Math.floor(Date.now()/1000) - timestamp) > 300) throw new Error('Expired trigger authentication');\nconst path = '/webhook/follow-up-generation-v1';\nconst hash = crypto.createHash('sha256').update(body).digest('hex');\nconst canonical = ['POST', path, String(timestamp), requestId, hash].join('\\n');\nconst expected = crypto.createHmac('sha256', $env.NESTJS_TO_N8N_SIGNING_SECRET).update(canonical).digest('hex');\nconst expectedBuffer = Buffer.from(expected);\nconst receivedBuffer = Buffer.from(String(signature));\nif (expectedBuffer.length !== receivedBuffer.length || !crypto.timingSafeEqual(expectedBuffer, receivedBuffer)) throw new Error('Invalid trigger signature');\nconst trigger = JSON.parse(body.toString('utf8'));\nif (!trigger.leadId || !trigger.workflowRunId || !Number.isInteger(trigger.attemptNumber) || trigger.attemptNumber < 1) throw new Error('Invalid trigger payload');\nreturn [{ json: trigger }];"
+      },
+      "id": "follow-up-validate-trigger",
+      "name": "Validate Follow-Up Trigger HMAC and DTO",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [220, 0]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"accepted\":true}",
+        "options": { "responseCode": 202 }
+      },
+      "id": "follow-up-ack",
+      "name": "Acknowledge Accepted Follow-Up Trigger",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [440, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst path = `/internal/leads/${$json.leadId}/follow-up-context`;\nconst timestamp = Math.floor(Date.now()/1000).toString();\nconst requestId = crypto.randomUUID();\nconst hash = crypto.createHash('sha256').update(Buffer.alloc(0)).digest('hex');\nconst canonical = ['GET', path, timestamp, requestId, hash].join('\\n');\nconst signature = crypto.createHmac('sha256', $env.N8N_TO_NESTJS_SIGNING_SECRET).update(canonical).digest('hex');\nreturn [{ json: {...$json, contextPath:path, contextTimestamp:timestamp, contextRequestId:requestId, contextSignature:signature} }];"
+      },
+      "id": "follow-up-sign-context",
+      "name": "Sign Follow-Up Context Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [660, 0]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{$env.NESTJS_INTERNAL_BASE_URL}}{{$json.contextPath}}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "X-Service-Id", "value": "n8n" },
+            { "name": "X-Timestamp", "value": "={{$json.contextTimestamp}}" },
+            { "name": "X-Request-Id", "value": "={{$json.contextRequestId}}" },
+            { "name": "X-Signature", "value": "={{$json.contextSignature}}" }
+          ]
+        },
+        "options": { "timeout": 10000 }
+      },
+      "id": "follow-up-context",
+      "name": "Get Follow-Up Context",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [880, 0],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const status=Number($json.statusCode||$json.status||0); const message=String($json.error||$json.message||''); const retryable=[408,429,500,502,503,504].includes(status)||/timeout|reset|network|temporary/i.test(message); return [{json:{...$('Build Follow-Up Strict OpenAI Request').first().json,retryable,retryAfterSeconds:status===429?Math.min(Number($json.headers?.['retry-after']||1)||1,120):5,errorCode:status===429?'OPENAI_RATE_LIMIT':retryable?'OPENAI_TIMEOUT':'OPENAI_PROVIDER_ERROR',failureMessage:message||`OpenAI request failed with HTTP ${status||'unknown'}`}}];"
+      },
+      "id": "follow-up-classify-1",
+      "name": "Classify Follow-Up Provider Failure 1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1980, 440]
+    },
+    {
+      "parameters": {
+        "conditions": { "boolean": [{ "value1": "={{$json.retryable}}", "operation": "isTrue" }] }
+      },
+      "id": "follow-up-retryable-1",
+      "name": "Follow-Up Transport Retry 1?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [2200, 440]
+    },
+    {
+      "parameters": { "amount": "={{Number($json.retryAfterSeconds || 1)}}", "unit": "seconds" },
+      "id": "follow-up-wait-2",
+      "name": "Wait Before Follow-Up OpenAI Attempt 2",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [2420, 440]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.OPENAI_API_BASE_URL}}/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "=Bearer {{$env.OPENAI_API_KEY}}" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{$('Build Follow-Up Strict OpenAI Request').first().json.openaiRequestBody}}",
+        "options": { "timeout": 30000 }
+      },
+      "id": "follow-up-openai-transport-2",
+      "name": "Follow-Up OpenAI Transport Attempt 2 of 4",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2640, 440],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const status=Number($json.statusCode||$json.status||0); const message=String($json.error||$json.message||''); const retryable=[408,429,500,502,503,504].includes(status)||/timeout|reset|network|temporary/i.test(message); return [{json:{...$('Build Follow-Up Strict OpenAI Request').first().json,retryable,retryAfterSeconds:status===429?Math.min(Number($json.headers?.['retry-after']||1)||1,120):30,errorCode:status===429?'OPENAI_RATE_LIMIT':retryable?'OPENAI_TIMEOUT':'OPENAI_PROVIDER_ERROR',failureMessage:message||`OpenAI request failed with HTTP ${status||'unknown'}`}}];"
+      },
+      "id": "follow-up-classify-2",
+      "name": "Classify Follow-Up Provider Failure 2",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2860, 660]
+    },
+    {
+      "parameters": {
+        "conditions": { "boolean": [{ "value1": "={{$json.retryable}}", "operation": "isTrue" }] }
+      },
+      "id": "follow-up-retryable-2",
+      "name": "Follow-Up Transport Retry 2?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [3080, 660]
+    },
+    {
+      "parameters": { "amount": "={{Number($json.retryAfterSeconds || 1)}}", "unit": "seconds" },
+      "id": "follow-up-wait-3",
+      "name": "Wait Before Follow-Up OpenAI Attempt 3",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [3300, 660]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.OPENAI_API_BASE_URL}}/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "=Bearer {{$env.OPENAI_API_KEY}}" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{$('Build Follow-Up Strict OpenAI Request').first().json.openaiRequestBody}}",
+        "options": { "timeout": 30000 }
+      },
+      "id": "follow-up-openai-transport-3",
+      "name": "Follow-Up OpenAI Transport Attempt 3 of 4",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [3520, 660],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const status=Number($json.statusCode||$json.status||0); const message=String($json.error||$json.message||''); const retryable=[408,429,500,502,503,504].includes(status)||/timeout|reset|network|temporary/i.test(message); return [{json:{...$('Build Follow-Up Strict OpenAI Request').first().json,retryable,retryAfterSeconds:status===429?Math.min(Number($json.headers?.['retry-after']||1)||1,120):120,errorCode:status===429?'OPENAI_RATE_LIMIT':retryable?'OPENAI_TIMEOUT':'OPENAI_PROVIDER_ERROR',failureMessage:message||`OpenAI request failed with HTTP ${status||'unknown'}`}}];"
+      },
+      "id": "follow-up-classify-3",
+      "name": "Classify Follow-Up Provider Failure 3",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [3740, 880]
+    },
+    {
+      "parameters": {
+        "conditions": { "boolean": [{ "value1": "={{$json.retryable}}", "operation": "isTrue" }] }
+      },
+      "id": "follow-up-retryable-3",
+      "name": "Follow-Up Transport Retry 3?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [3960, 880]
+    },
+    {
+      "parameters": { "amount": "={{Number($json.retryAfterSeconds || 1)}}", "unit": "seconds" },
+      "id": "follow-up-wait-4",
+      "name": "Wait Before Follow-Up OpenAI Attempt 4",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [4180, 880]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.OPENAI_API_BASE_URL}}/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "=Bearer {{$env.OPENAI_API_KEY}}" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{$('Build Follow-Up Strict OpenAI Request').first().json.openaiRequestBody}}",
+        "options": { "timeout": 30000 }
+      },
+      "id": "follow-up-openai-transport-4",
+      "name": "Follow-Up OpenAI Transport Attempt 4 of 4",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [4400, 880],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "fileSelector": "/opt/ai-lead-automation/prompts/lead-follow-up-v1.md"
+      },
+      "id": "follow-up-read-prompt",
+      "name": "Read Versioned Follow-Up Prompt",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [1100, 0],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "binaryPropertyName": "data",
+        "destinationKey": "promptText"
+      },
+      "id": "follow-up-extract-prompt",
+      "name": "Extract Follow-Up Prompt Text",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [1320, 0],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const context = $('Get Follow-Up Context').first().json;\nconst schema = {type:'object', additionalProperties:false, required:['subject','body'], properties:{subject:{type:'string',minLength:1,maxLength:120},body:{type:'string',minLength:1,maxLength:4000}}};\nconst body = JSON.stringify({model:$env.OPENAI_FOLLOW_UP_MODEL,messages:[{role:'system',content:$json.promptText},{role:'user',content:JSON.stringify(context)}],response_format:{type:'json_schema',json_schema:{name:'lead_follow_up_draft',strict:true,schema}}});\nreturn [{json:{...$('Validate Follow-Up Trigger HMAC and DTO').first().json,openaiRequestBody:body}}];"
+      },
+      "id": "follow-up-build-openai",
+      "name": "Build Follow-Up Strict OpenAI Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1540, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.OPENAI_API_BASE_URL}}/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "=Bearer {{$env.OPENAI_API_KEY}}" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{$('Build Follow-Up Strict OpenAI Request').first().json.openaiRequestBody}}",
+        "options": { "timeout": 30000 }
+      },
+      "id": "follow-up-openai-1",
+      "name": "Follow-Up OpenAI Attempt 1 of 4",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1760, 0],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const content = $json.choices?.[0]?.message?.content;\nlet parsed;\ntry { parsed = typeof content === 'string' ? JSON.parse(content) : content; } catch { parsed = null; }\nconst valid = parsed && typeof parsed.subject === 'string' && typeof parsed.body === 'string' && Object.keys(parsed).sort().join(',') === 'body,subject' && parsed.subject.trim().length >= 1 && parsed.subject.trim().length <= 120 && parsed.body.trim().length >= 1 && parsed.body.trim().length <= 4000;\nreturn [{json:{...$('Build Follow-Up Strict OpenAI Request').first().json,subject:valid ? parsed.subject.trim() : undefined,body:valid ? parsed.body.trim() : undefined,schemaValid:Boolean(valid)}}];"
+      },
+      "id": "follow-up-validate-1",
+      "name": "Validate Follow-Up Schema Attempt 1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1980, 0]
+    },
+    {
+      "parameters": {
+        "conditions": { "boolean": [{ "value1": "={{$json.schemaValid}}", "operation": "isTrue" }] }
+      },
+      "id": "follow-up-valid-1",
+      "name": "Follow-Up Schema Valid Attempt 1?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [2200, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.OPENAI_API_BASE_URL}}/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "=Bearer {{$env.OPENAI_API_KEY}}" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{$('Build Follow-Up Strict OpenAI Request').first().json.openaiRequestBody}}",
+        "options": { "timeout": 30000 }
+      },
+      "id": "follow-up-openai-2",
+      "name": "Follow-Up OpenAI Schema Attempt 2 of 2",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2420, 220],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const content = $json.choices?.[0]?.message?.content;\nlet parsed;\ntry { parsed = typeof content === 'string' ? JSON.parse(content) : content; } catch { parsed = null; }\nconst valid = parsed && typeof parsed.subject === 'string' && typeof parsed.body === 'string' && Object.keys(parsed).sort().join(',') === 'body,subject' && parsed.subject.trim().length >= 1 && parsed.subject.trim().length <= 120 && parsed.body.trim().length >= 1 && parsed.body.trim().length <= 4000;\nreturn [{json:{...$('Build Follow-Up Strict OpenAI Request').first().json,subject:valid ? parsed.subject.trim() : undefined,body:valid ? parsed.body.trim() : undefined,schemaValid:Boolean(valid)}}];"
+      },
+      "id": "follow-up-validate-2",
+      "name": "Validate Follow-Up Schema Attempt 2",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2640, 220]
+    },
+    {
+      "parameters": {
+        "conditions": { "boolean": [{ "value1": "={{$json.schemaValid}}", "operation": "isTrue" }] }
+      },
+      "id": "follow-up-valid-2",
+      "name": "Follow-Up Schema Valid Attempt 2?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [2860, 220]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst input = $json;\nconst bodyObject = {type:'FOLLOW_UP_GENERATED',externalExecutionId:String($execution.id),attemptNumber:input.attemptNumber,aiModel:$env.OPENAI_FOLLOW_UP_MODEL,promptVersion:$env.LEAD_FOLLOW_UP_PROMPT_VERSION,payload:{subject:input.subject,body:input.body}};\nconst body = JSON.stringify(bodyObject);\nconst path = `/internal/workflows/${input.workflowRunId}/result`;\nconst timestamp = Math.floor(Date.now()/1000).toString();\nconst requestId = crypto.randomUUID();\nconst hash = crypto.createHash('sha256').update(Buffer.from(body)).digest('hex');\nconst canonical = ['POST',path,timestamp,requestId,hash].join('\\n');\nconst signature = crypto.createHmac('sha256',$env.N8N_TO_NESTJS_SIGNING_SECRET).update(canonical).digest('hex');\nreturn [{json:{body,path,timestamp,requestId,signature}}];"
+      },
+      "id": "follow-up-sign-result",
+      "name": "Sign Follow-Up Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [3080, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.NESTJS_INTERNAL_BASE_URL}}{{$json.path}}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "X-Service-Id", "value": "n8n" },
+            { "name": "X-Timestamp", "value": "={{$json.timestamp}}" },
+            { "name": "X-Request-Id", "value": "={{$json.requestId}}" },
+            { "name": "X-Signature", "value": "={{$json.signature}}" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{$json.body}}"
+      },
+      "id": "follow-up-post-result",
+      "name": "Post Authenticated Follow-Up Result",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [3300, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst trigger = $('Validate Follow-Up Trigger HMAC and DTO').first().json;\nconst bodyObject = {externalExecutionId:String($execution.id),attemptNumber:trigger.attemptNumber,errorCode:$json.errorCode||'INVALID_AI_OUTPUT',message:String($json.failureMessage||'Follow-up output failed structured validation.').replace(/[\\r\\n\\t]+/g,' ').slice(0,500),retryable:false};\nconst body = JSON.stringify(bodyObject);\nconst path = `/internal/workflows/${trigger.workflowRunId}/failure`;\nconst timestamp = Math.floor(Date.now()/1000).toString();\nconst requestId = crypto.randomUUID();\nconst hash = crypto.createHash('sha256').update(Buffer.from(body)).digest('hex');\nconst canonical = ['POST',path,timestamp,requestId,hash].join('\\n');\nconst signature = crypto.createHmac('sha256',$env.N8N_TO_NESTJS_SIGNING_SECRET).update(canonical).digest('hex');\nreturn [{json:{body,path,timestamp,requestId,signature}}];"
+      },
+      "id": "follow-up-sign-failure",
+      "name": "Sign Follow-Up Failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [3080, 440]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.NESTJS_INTERNAL_BASE_URL}}{{$json.path}}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "X-Service-Id", "value": "n8n" },
+            { "name": "X-Timestamp", "value": "={{$json.timestamp}}" },
+            { "name": "X-Request-Id", "value": "={{$json.requestId}}" },
+            { "name": "X-Signature", "value": "={{$json.signature}}" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{$json.body}}"
+      },
+      "id": "follow-up-post-failure",
+      "name": "Post Authenticated Follow-Up Failure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [3300, 440]
+    }
+  ],
+  "connections": {
+    "Authenticated Follow-Up Trigger": {
+      "main": [[{ "node": "Validate Follow-Up Trigger HMAC and DTO", "type": "main", "index": 0 }]]
+    },
+    "Validate Follow-Up Trigger HMAC and DTO": {
+      "main": [[{ "node": "Acknowledge Accepted Follow-Up Trigger", "type": "main", "index": 0 }]]
+    },
+    "Acknowledge Accepted Follow-Up Trigger": {
+      "main": [[{ "node": "Sign Follow-Up Context Request", "type": "main", "index": 0 }]]
+    },
+    "Sign Follow-Up Context Request": {
+      "main": [[{ "node": "Get Follow-Up Context", "type": "main", "index": 0 }]]
+    },
+    "Get Follow-Up Context": {
+      "main": [
+        [{ "node": "Read Versioned Follow-Up Prompt", "type": "main", "index": 0 }],
+        [{ "node": "Sign Follow-Up Failure", "type": "main", "index": 0 }]
+      ]
+    },
+    "Read Versioned Follow-Up Prompt": {
+      "main": [
+        [{ "node": "Extract Follow-Up Prompt Text", "type": "main", "index": 0 }],
+        [{ "node": "Sign Follow-Up Failure", "type": "main", "index": 0 }]
+      ]
+    },
+    "Extract Follow-Up Prompt Text": {
+      "main": [
+        [{ "node": "Build Follow-Up Strict OpenAI Request", "type": "main", "index": 0 }],
+        [{ "node": "Sign Follow-Up Failure", "type": "main", "index": 0 }]
+      ]
+    },
+    "Build Follow-Up Strict OpenAI Request": {
+      "main": [[{ "node": "Follow-Up OpenAI Attempt 1 of 4", "type": "main", "index": 0 }]]
+    },
+    "Follow-Up OpenAI Attempt 1 of 4": {
+      "main": [
+        [{ "node": "Validate Follow-Up Schema Attempt 1", "type": "main", "index": 0 }],
+        [{ "node": "Classify Follow-Up Provider Failure 1", "type": "main", "index": 0 }]
+      ]
+    },
+    "Classify Follow-Up Provider Failure 1": {
+      "main": [[{ "node": "Follow-Up Transport Retry 1?", "type": "main", "index": 0 }]]
+    },
+    "Follow-Up Transport Retry 1?": {
+      "main": [
+        [{ "node": "Wait Before Follow-Up OpenAI Attempt 2", "type": "main", "index": 0 }],
+        [{ "node": "Sign Follow-Up Failure", "type": "main", "index": 0 }]
+      ]
+    },
+    "Wait Before Follow-Up OpenAI Attempt 2": {
+      "main": [
+        [{ "node": "Follow-Up OpenAI Transport Attempt 2 of 4", "type": "main", "index": 0 }]
+      ]
+    },
+    "Follow-Up OpenAI Transport Attempt 2 of 4": {
+      "main": [
+        [{ "node": "Validate Follow-Up Schema Attempt 1", "type": "main", "index": 0 }],
+        [{ "node": "Classify Follow-Up Provider Failure 2", "type": "main", "index": 0 }]
+      ]
+    },
+    "Classify Follow-Up Provider Failure 2": {
+      "main": [[{ "node": "Follow-Up Transport Retry 2?", "type": "main", "index": 0 }]]
+    },
+    "Follow-Up Transport Retry 2?": {
+      "main": [
+        [{ "node": "Wait Before Follow-Up OpenAI Attempt 3", "type": "main", "index": 0 }],
+        [{ "node": "Sign Follow-Up Failure", "type": "main", "index": 0 }]
+      ]
+    },
+    "Wait Before Follow-Up OpenAI Attempt 3": {
+      "main": [
+        [{ "node": "Follow-Up OpenAI Transport Attempt 3 of 4", "type": "main", "index": 0 }]
+      ]
+    },
+    "Follow-Up OpenAI Transport Attempt 3 of 4": {
+      "main": [
+        [{ "node": "Validate Follow-Up Schema Attempt 1", "type": "main", "index": 0 }],
+        [{ "node": "Classify Follow-Up Provider Failure 3", "type": "main", "index": 0 }]
+      ]
+    },
+    "Classify Follow-Up Provider Failure 3": {
+      "main": [[{ "node": "Follow-Up Transport Retry 3?", "type": "main", "index": 0 }]]
+    },
+    "Follow-Up Transport Retry 3?": {
+      "main": [
+        [{ "node": "Wait Before Follow-Up OpenAI Attempt 4", "type": "main", "index": 0 }],
+        [{ "node": "Sign Follow-Up Failure", "type": "main", "index": 0 }]
+      ]
+    },
+    "Wait Before Follow-Up OpenAI Attempt 4": {
+      "main": [
+        [{ "node": "Follow-Up OpenAI Transport Attempt 4 of 4", "type": "main", "index": 0 }]
+      ]
+    },
+    "Follow-Up OpenAI Transport Attempt 4 of 4": {
+      "main": [
+        [{ "node": "Validate Follow-Up Schema Attempt 1", "type": "main", "index": 0 }],
+        [{ "node": "Sign Follow-Up Failure", "type": "main", "index": 0 }]
+      ]
+    },
+    "Validate Follow-Up Schema Attempt 1": {
+      "main": [[{ "node": "Follow-Up Schema Valid Attempt 1?", "type": "main", "index": 0 }]]
+    },
+    "Follow-Up Schema Valid Attempt 1?": {
+      "main": [
+        [{ "node": "Sign Follow-Up Result", "type": "main", "index": 0 }],
+        [{ "node": "Follow-Up OpenAI Schema Attempt 2 of 2", "type": "main", "index": 0 }]
+      ]
+    },
+    "Follow-Up OpenAI Schema Attempt 2 of 2": {
+      "main": [
+        [{ "node": "Validate Follow-Up Schema Attempt 2", "type": "main", "index": 0 }],
+        [{ "node": "Sign Follow-Up Failure", "type": "main", "index": 0 }]
+      ]
+    },
+    "Validate Follow-Up Schema Attempt 2": {
+      "main": [[{ "node": "Follow-Up Schema Valid Attempt 2?", "type": "main", "index": 0 }]]
+    },
+    "Follow-Up Schema Valid Attempt 2?": {
+      "main": [
+        [{ "node": "Sign Follow-Up Result", "type": "main", "index": 0 }],
+        [{ "node": "Sign Follow-Up Failure", "type": "main", "index": 0 }]
+      ]
+    },
+    "Sign Follow-Up Result": {
+      "main": [[{ "node": "Post Authenticated Follow-Up Result", "type": "main", "index": 0 }]]
+    },
+    "Sign Follow-Up Failure": {
+      "main": [[{ "node": "Post Authenticated Follow-Up Failure", "type": "main", "index": 0 }]]
+    }
+  }
+}

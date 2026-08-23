@@ -10,6 +10,7 @@ import { createQualificationFingerprint } from './domain/qualification-fingerpri
 import { QualificationEvaluationService } from './domain/qualification-evaluation.service';
 import type { ValidatedAiInterpretation } from './domain/qualification-types';
 import { CrmSyncService } from '../crm/crm-sync.service';
+import { DownstreamWorkflowService } from '../workflows/downstream-workflow.service';
 import { WORKFLOW_VERSIONS, workflowIdempotencyKey } from '../workflows/workflow-definitions';
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
@@ -54,6 +55,8 @@ export class QualificationService {
     @Inject(QualificationEvaluationService)
     private readonly evaluation: QualificationEvaluationService,
     @Inject(CrmSyncService) private readonly crmSync: CrmSyncService,
+    @Inject(DownstreamWorkflowService)
+    private readonly downstreamWorkflow: DownstreamWorkflowService,
   ) {}
 
   async acceptResult(
@@ -62,6 +65,9 @@ export class QualificationService {
   ): Promise<QualificationCallbackResult> {
     if (result.type === 'CRM_SYNC_COMPLETED') {
       return this.crmSync.acceptResult(workflowRunId, result);
+    }
+    if (result.type === 'FOLLOW_UP_GENERATED' || result.type === 'SALES_NOTIFICATION_COMPLETED') {
+      return this.downstreamWorkflow.acceptResult(workflowRunId, result);
     }
     if (result.type !== 'AI_QUALIFICATION_COMPLETED') {
       fail(HttpStatus.BAD_REQUEST, 'INVALID_WORKFLOW_RESULT', 'Unsupported workflow result type.');
@@ -285,6 +291,17 @@ export class QualificationService {
     workflowRunId: string,
     result: WorkflowFailureDto,
   ): Promise<{ accepted: true; duplicate: boolean; status: 'FAILED' }> {
+    const existingWorkflow = await this.prisma.workflowRun.findUnique({
+      where: { id: workflowRunId },
+      select: { workflowType: true },
+    });
+    if (
+      existingWorkflow?.workflowType === 'FOLLOW_UP_GENERATION' ||
+      existingWorkflow?.workflowType === 'SALES_NOTIFICATION'
+    ) {
+      return this.downstreamWorkflow.acceptFailure(workflowRunId, result);
+    }
+
     const allowedCodes = new Set([
       'NETWORK_TIMEOUT',
       'PROVIDER_RATE_LIMIT',

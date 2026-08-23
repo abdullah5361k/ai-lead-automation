@@ -7,7 +7,12 @@ export const WORKFLOW_VERSIONS = {
   SALES_NOTIFICATION: 'sales-notification-v1',
 } as const satisfies Record<WorkflowType, string>;
 
-export const DISPATCHABLE_WORKFLOW_TYPES = ['LEAD_QUALIFICATION', 'CRM_SYNC'] as const;
+export const DISPATCHABLE_WORKFLOW_TYPES = [
+  'LEAD_QUALIFICATION',
+  'CRM_SYNC',
+  'FOLLOW_UP_GENERATION',
+  'SALES_NOTIFICATION',
+] as const;
 
 export type DispatchableWorkflowType = (typeof DISPATCHABLE_WORKFLOW_TYPES)[number];
 

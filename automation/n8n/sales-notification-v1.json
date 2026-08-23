@@ -1,0 +1,619 @@
+{
+  "id": "sales-notification-v1",
+  "name": "sales-notification-v1",
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": true
+  },
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "sales-notification-v1",
+        "responseMode": "responseNode",
+        "options": { "rawBody": true, "responseMode": "responseNode" }
+      },
+      "id": "sales-trigger",
+      "name": "Authenticated Sales Notification Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 0],
+      "webhookId": "sales-notification-v1"
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto=require('crypto');\nconst encoded=$input.first().binary?.data?.data;\nif(typeof encoded!=='string') throw new Error('Trigger raw body unavailable');\nconst body=Buffer.from(encoded,'base64');\nconst headers=$json.headers||{};\nconst timestamp=Number(headers['x-timestamp']);\nconst requestId=headers['x-request-id'];\nconst signature=headers['x-signature'];\nif(headers['x-service-id']!=='nestjs-api'||!requestId||!signature||!Number.isSafeInteger(timestamp)) throw new Error('Invalid trigger authentication');\nif(Math.abs(Math.floor(Date.now()/1000)-timestamp)>300) throw new Error('Expired trigger authentication');\nconst path='/webhook/sales-notification-v1';\nconst hash=crypto.createHash('sha256').update(body).digest('hex');\nconst canonical=['POST',path,String(timestamp),requestId,hash].join('\\n');\nconst expected=crypto.createHmac('sha256',$env.NESTJS_TO_N8N_SIGNING_SECRET).update(canonical).digest('hex');\nconst eb=Buffer.from(expected), rb=Buffer.from(String(signature));\nif(eb.length!==rb.length||!crypto.timingSafeEqual(eb,rb)) throw new Error('Invalid trigger signature');\nconst trigger=JSON.parse(body.toString('utf8'));\nif(!trigger.leadId||!trigger.workflowRunId||!Number.isInteger(trigger.attemptNumber)||trigger.attemptNumber<1) throw new Error('Invalid trigger payload');\nreturn [{json:trigger}];"
+      },
+      "id": "sales-validate-trigger",
+      "name": "Validate Sales Trigger HMAC and DTO",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [220, 0]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"accepted\":true}",
+        "options": { "responseCode": 202 }
+      },
+      "id": "sales-ack",
+      "name": "Acknowledge Accepted Sales Trigger",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [440, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto=require('crypto');\nconst path=`/internal/leads/${$json.leadId}/notification-context`;\nconst timestamp=Math.floor(Date.now()/1000).toString();\nconst requestId=crypto.randomUUID();\nconst hash=crypto.createHash('sha256').update(Buffer.alloc(0)).digest('hex');\nconst canonical=['GET',path,timestamp,requestId,hash].join('\\n');\nconst signature=crypto.createHmac('sha256',$env.N8N_TO_NESTJS_SIGNING_SECRET).update(canonical).digest('hex');\nreturn [{json:{...$json,contextPath:path,contextTimestamp:timestamp,contextRequestId:requestId,contextSignature:signature}}];"
+      },
+      "id": "sales-sign-context",
+      "name": "Sign Notification Context Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [660, 0]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{$env.NESTJS_INTERNAL_BASE_URL}}{{$json.contextPath}}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "X-Service-Id", "value": "n8n" },
+            { "name": "X-Timestamp", "value": "={{$json.contextTimestamp}}" },
+            { "name": "X-Request-Id", "value": "={{$json.contextRequestId}}" },
+            { "name": "X-Signature", "value": "={{$json.contextSignature}}" }
+          ]
+        },
+        "options": { "timeout": 10000 }
+      },
+      "id": "sales-context",
+      "name": "Get Notification Context",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [880, 0],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const context=$json;\nif(!['HIGH','NORMAL'].includes(context.priority)) throw new Error('INTERNAL_API_UNAVAILABLE: Invalid notification priority');\nconst text=[`*New ${context.priority} qualified lead*`,`*Company:* ${context.companyName}`,`*Service:* ${context.requestedService}`,`*Score:* ${context.finalScore}`,`*AI confidence:* ${context.aiConfidence}`,`*Budget:* ${context.budgetRange}`,`*Timeline:* ${context.timeline}`,`*Summary:* ${context.requestSummary}`,`*HubSpot:* ${context.hubspotContactId||context.hubspotCompanyId||'Not available'}`,`*Lead reference:* ${context.internalLeadReference}`,`_workflowRunId: ${context.workflowRunId}_`].join('\\n');\nreturn [{json:{...$('Validate Sales Trigger HMAC and DTO').first().json,slackBody:JSON.stringify({channel:$env.SLACK_SALES_CHANNEL_ID,text,metadata:{event_type:'ai_lead_qualified',event_payload:{workflowRunId:context.workflowRunId,priority:context.priority}}})}}];"
+      },
+      "id": "sales-build-message",
+      "name": "Build Deterministic Slack Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1100, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.SLACK_API_BASE_URL}}/chat.postMessage",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "=Bearer {{$env.SLACK_BOT_TOKEN}}" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{$('Build Deterministic Slack Message').first().json.slackBody}}",
+        "options": { "timeout": 10000 }
+      },
+      "id": "slack-attempt-1",
+      "name": "Slack chat.postMessage Attempt 1 of 4",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1320, 0],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const providerError=$json.error&&typeof $json.error==='object'?$json.error:{};\nconst status=Number($json.statusCode||$json.status||providerError.status||0);\nconst error=String($json.errorCode||(typeof $json.error==='string'?$json.error:providerError.error)||providerError.message||$json.message||'');\nif($json.ok===true&&typeof $json.ts==='string'&&$json.ts.length>0) return [{json:{...$('Build Deterministic Slack Message').first().json,outcome:'success',isSuccess:true,isRetry:false,messageId:$json.ts}}];\nif(status===429||error==='ratelimited'||error==='rate_limited') return [{json:{...$('Build Deterministic Slack Message').first().json,outcome:'retry',isSuccess:false,isRetry:true,retryAfterSeconds:Math.min(Number($json.headers?.['retry-after']||providerError.headers?.['retry-after']||$json.retryAfter||1)||1,120)}}];\nconst auth=['invalid_auth','not_authed','missing_scope','channel_not_found','invalid_arguments','no_permission','restricted_action'];\nconst errorCode=auth.includes(error)||[400,401,403].includes(status)?'SLACK_AUTH_ERROR':'SLACK_TIMEOUT';\nreturn [{json:{...$('Build Deterministic Slack Message').first().json,outcome:'failure',isSuccess:false,isRetry:false,errorCode,message:error||`Ambiguous Slack response HTTP ${status||'unknown'}`}}];"
+      },
+      "id": "slack-classify-1",
+      "name": "Classify Slack Attempt 1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1540, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "slack-success-condition-1",
+              "leftValue": "={{$json.outcome}}",
+              "rightValue": "success",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "slack-success-1",
+      "name": "Slack Success Attempt 1?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1760, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "slack-retry-condition-1",
+              "leftValue": "={{$json.outcome}}",
+              "rightValue": "retry",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "slack-retry-1",
+      "name": "Slack 429 Retry Attempt 1?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1980, 220]
+    },
+    {
+      "parameters": { "amount": "={{Number($json.retryAfterSeconds || 1)}}", "unit": "seconds" },
+      "id": "slack-wait-2",
+      "name": "Wait Before Slack Attempt 2",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [2200, 220]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.SLACK_API_BASE_URL}}/chat.postMessage",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "=Bearer {{$env.SLACK_BOT_TOKEN}}" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{$('Build Deterministic Slack Message').first().json.slackBody}}",
+        "options": { "timeout": 10000 }
+      },
+      "id": "slack-attempt-2",
+      "name": "Slack chat.postMessage Attempt 2 of 4",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2420, 220],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const providerError=$json.error&&typeof $json.error==='object'?$json.error:{}; const status=Number($json.statusCode||$json.status||providerError.status||0); const error=String($json.errorCode||(typeof $json.error==='string'?$json.error:providerError.error)||providerError.message||$json.message||''); if($json.ok===true&&typeof $json.ts==='string'&&$json.ts.length>0)return [{json:{...$('Build Deterministic Slack Message').first().json,outcome:'success',isSuccess:true,isRetry:false,messageId:$json.ts}}]; if(status===429||error==='ratelimited'||error==='rate_limited')return [{json:{...$('Build Deterministic Slack Message').first().json,outcome:'retry',isSuccess:false,isRetry:true,retryAfterSeconds:Math.min(Number($json.headers?.['retry-after']||providerError.headers?.['retry-after']||$json.retryAfter||1)||1,120)}}]; const auth=['invalid_auth','not_authed','missing_scope','channel_not_found','invalid_arguments','no_permission','restricted_action']; return [{json:{...$('Build Deterministic Slack Message').first().json,outcome:'failure',isSuccess:false,isRetry:false,errorCode:[400,401,403].includes(status)||auth.includes(error)?'SLACK_AUTH_ERROR':'SLACK_TIMEOUT',message:error||'Ambiguous Slack response'}}];"
+      },
+      "id": "slack-classify-2",
+      "name": "Classify Slack Attempt 2",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2640, 220]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "slack-success-condition-2",
+              "leftValue": "={{$json.outcome}}",
+              "rightValue": "success",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "slack-success-2",
+      "name": "Slack Success Attempt 2?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [2860, 220]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "slack-retry-condition-2",
+              "leftValue": "={{$json.outcome}}",
+              "rightValue": "retry",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "slack-retry-2",
+      "name": "Slack 429 Retry Attempt 2?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [3080, 440]
+    },
+    {
+      "parameters": { "amount": "={{Number($json.retryAfterSeconds || 1)}}", "unit": "seconds" },
+      "id": "slack-wait-3",
+      "name": "Wait Before Slack Attempt 3",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [3300, 440]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.SLACK_API_BASE_URL}}/chat.postMessage",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "=Bearer {{$env.SLACK_BOT_TOKEN}}" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{$('Build Deterministic Slack Message').first().json.slackBody}}",
+        "options": { "timeout": 10000 }
+      },
+      "id": "slack-attempt-3",
+      "name": "Slack chat.postMessage Attempt 3 of 4",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [3520, 440],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const providerError=$json.error&&typeof $json.error==='object'?$json.error:{}; const status=Number($json.statusCode||$json.status||providerError.status||0); const error=String($json.errorCode||(typeof $json.error==='string'?$json.error:providerError.error)||providerError.message||$json.message||''); if($json.ok===true&&typeof $json.ts==='string'&&$json.ts.length>0)return [{json:{...$('Build Deterministic Slack Message').first().json,outcome:'success',isSuccess:true,isRetry:false,messageId:$json.ts}}]; if(status===429||error==='ratelimited'||error==='rate_limited')return [{json:{...$('Build Deterministic Slack Message').first().json,outcome:'retry',isSuccess:false,isRetry:true,retryAfterSeconds:Math.min(Number($json.headers?.['retry-after']||providerError.headers?.['retry-after']||$json.retryAfter||1)||1,120)}}]; const auth=['invalid_auth','not_authed','missing_scope','channel_not_found','invalid_arguments','no_permission','restricted_action']; return [{json:{...$('Build Deterministic Slack Message').first().json,outcome:'failure',isSuccess:false,isRetry:false,errorCode:[400,401,403].includes(status)||auth.includes(error)?'SLACK_AUTH_ERROR':'SLACK_TIMEOUT',message:error||'Ambiguous Slack response'}}];"
+      },
+      "id": "slack-classify-3",
+      "name": "Classify Slack Attempt 3",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [3740, 440]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "slack-success-condition-3",
+              "leftValue": "={{$json.outcome}}",
+              "rightValue": "success",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "slack-success-3",
+      "name": "Slack Success Attempt 3?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [3960, 440]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "slack-success-condition-4",
+              "leftValue": "={{$json.outcome}}",
+              "rightValue": "success",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "slack-success-4",
+      "name": "Slack Success Attempt 4?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [5060, 440]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "slack-retry-condition-3",
+              "leftValue": "={{$json.outcome}}",
+              "rightValue": "retry",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "slack-retry-3",
+      "name": "Slack 429 Retry Attempt 3?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [4180, 660]
+    },
+    {
+      "parameters": { "amount": "={{Number($json.retryAfterSeconds || 1)}}", "unit": "seconds" },
+      "id": "slack-wait-4",
+      "name": "Wait Before Slack Attempt 4",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [4400, 660]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.SLACK_API_BASE_URL}}/chat.postMessage",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "=Bearer {{$env.SLACK_BOT_TOKEN}}" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{$('Build Deterministic Slack Message').first().json.slackBody}}",
+        "options": { "timeout": 10000 }
+      },
+      "id": "slack-attempt-4",
+      "name": "Slack chat.postMessage Attempt 4 of 4",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [4620, 660],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "if($json.ok===true&&typeof $json.ts==='string'&&$json.ts.length>0)return [{json:{...$('Build Deterministic Slack Message').first().json,outcome:'success',isSuccess:true,isRetry:false,messageId:$json.ts}}]; return [{json:{...$('Build Deterministic Slack Message').first().json,outcome:'failure',isSuccess:false,isRetry:false,errorCode:'SLACK_RATE_LIMIT',message:'Slack rate limit remained active after four attempts.'}}];"
+      },
+      "id": "slack-classify-4",
+      "name": "Classify Slack Attempt 4",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [4840, 660]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto=require('crypto'); const input=$json; const bodyObject={type:'SALES_NOTIFICATION_COMPLETED',externalExecutionId:String($execution.id),attemptNumber:input.attemptNumber,payload:{provider:'SLACK',messageId:input.messageId??null}}; const body=JSON.stringify(bodyObject); const path=`/internal/workflows/${input.workflowRunId}/result`; const timestamp=Math.floor(Date.now()/1000).toString(); const requestId=crypto.randomUUID(); const hash=crypto.createHash('sha256').update(Buffer.from(body)).digest('hex'); const canonical=['POST',path,timestamp,requestId,hash].join('\\n'); const signature=crypto.createHmac('sha256',$env.N8N_TO_NESTJS_SIGNING_SECRET).update(canonical).digest('hex'); return [{json:{body,path,timestamp,requestId,signature}}];"
+      },
+      "id": "sales-sign-result",
+      "name": "Sign Sales Notification Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [5060, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.NESTJS_INTERNAL_BASE_URL}}{{$json.path}}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "X-Service-Id", "value": "n8n" },
+            { "name": "X-Timestamp", "value": "={{$json.timestamp}}" },
+            { "name": "X-Request-Id", "value": "={{$json.requestId}}" },
+            { "name": "X-Signature", "value": "={{$json.signature}}" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{$json.body}}"
+      },
+      "id": "sales-post-result",
+      "name": "Post Authenticated Sales Result",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [5280, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto=require('crypto'); const input=$json; const trigger=$('Validate Sales Trigger HMAC and DTO').first().json; const bodyObject={externalExecutionId:String($execution.id),attemptNumber:trigger.attemptNumber,errorCode:input.errorCode||'SLACK_TIMEOUT',message:String(input.message||'Ambiguous Slack delivery failure').replace(/[\\r\\n\\t]+/g,' ').slice(0,500),retryable:false}; const body=JSON.stringify(bodyObject); const path=`/internal/workflows/${trigger.workflowRunId}/failure`; const timestamp=Math.floor(Date.now()/1000).toString(); const requestId=crypto.randomUUID(); const hash=crypto.createHash('sha256').update(Buffer.from(body)).digest('hex'); const canonical=['POST',path,timestamp,requestId,hash].join('\\n'); const signature=crypto.createHmac('sha256',$env.N8N_TO_NESTJS_SIGNING_SECRET).update(canonical).digest('hex'); return [{json:{body,path,timestamp,requestId,signature}}];"
+      },
+      "id": "sales-sign-failure",
+      "name": "Sign Sales Notification Failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [5060, 720]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.NESTJS_INTERNAL_BASE_URL}}{{$json.path}}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "X-Service-Id", "value": "n8n" },
+            { "name": "X-Timestamp", "value": "={{$json.timestamp}}" },
+            { "name": "X-Request-Id", "value": "={{$json.requestId}}" },
+            { "name": "X-Signature", "value": "={{$json.signature}}" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{$json.body}}"
+      },
+      "id": "sales-post-failure",
+      "name": "Post Authenticated Sales Failure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [5280, 720]
+    }
+  ],
+  "connections": {
+    "Authenticated Sales Notification Trigger": {
+      "main": [[{ "node": "Validate Sales Trigger HMAC and DTO", "type": "main", "index": 0 }]]
+    },
+    "Validate Sales Trigger HMAC and DTO": {
+      "main": [[{ "node": "Acknowledge Accepted Sales Trigger", "type": "main", "index": 0 }]]
+    },
+    "Acknowledge Accepted Sales Trigger": {
+      "main": [[{ "node": "Sign Notification Context Request", "type": "main", "index": 0 }]]
+    },
+    "Sign Notification Context Request": {
+      "main": [[{ "node": "Get Notification Context", "type": "main", "index": 0 }]]
+    },
+    "Get Notification Context": {
+      "main": [
+        [{ "node": "Build Deterministic Slack Message", "type": "main", "index": 0 }],
+        [{ "node": "Sign Sales Notification Failure", "type": "main", "index": 0 }]
+      ]
+    },
+    "Build Deterministic Slack Message": {
+      "main": [[{ "node": "Slack chat.postMessage Attempt 1 of 4", "type": "main", "index": 0 }]]
+    },
+    "Slack chat.postMessage Attempt 1 of 4": {
+      "main": [
+        [{ "node": "Classify Slack Attempt 1", "type": "main", "index": 0 }],
+        [{ "node": "Classify Slack Attempt 1", "type": "main", "index": 0 }]
+      ]
+    },
+    "Classify Slack Attempt 1": {
+      "main": [[{ "node": "Slack Success Attempt 1?", "type": "main", "index": 0 }]]
+    },
+    "Slack Success Attempt 1?": {
+      "main": [
+        [{ "node": "Sign Sales Notification Result", "type": "main", "index": 0 }],
+        [{ "node": "Slack 429 Retry Attempt 1?", "type": "main", "index": 0 }]
+      ]
+    },
+    "Slack 429 Retry Attempt 1?": {
+      "main": [
+        [{ "node": "Wait Before Slack Attempt 2", "type": "main", "index": 0 }],
+        [{ "node": "Sign Sales Notification Failure", "type": "main", "index": 0 }]
+      ]
+    },
+    "Wait Before Slack Attempt 2": {
+      "main": [[{ "node": "Slack chat.postMessage Attempt 2 of 4", "type": "main", "index": 0 }]]
+    },
+    "Slack chat.postMessage Attempt 2 of 4": {
+      "main": [
+        [{ "node": "Classify Slack Attempt 2", "type": "main", "index": 0 }],
+        [{ "node": "Classify Slack Attempt 2", "type": "main", "index": 0 }]
+      ]
+    },
+    "Classify Slack Attempt 2": {
+      "main": [[{ "node": "Slack Success Attempt 2?", "type": "main", "index": 0 }]]
+    },
+    "Slack Success Attempt 2?": {
+      "main": [
+        [{ "node": "Sign Sales Notification Result", "type": "main", "index": 0 }],
+        [{ "node": "Slack 429 Retry Attempt 2?", "type": "main", "index": 0 }]
+      ]
+    },
+    "Slack 429 Retry Attempt 2?": {
+      "main": [
+        [{ "node": "Wait Before Slack Attempt 3", "type": "main", "index": 0 }],
+        [{ "node": "Sign Sales Notification Failure", "type": "main", "index": 0 }]
+      ]
+    },
+    "Wait Before Slack Attempt 3": {
+      "main": [[{ "node": "Slack chat.postMessage Attempt 3 of 4", "type": "main", "index": 0 }]]
+    },
+    "Slack chat.postMessage Attempt 3 of 4": {
+      "main": [
+        [{ "node": "Classify Slack Attempt 3", "type": "main", "index": 0 }],
+        [{ "node": "Classify Slack Attempt 3", "type": "main", "index": 0 }]
+      ]
+    },
+    "Classify Slack Attempt 3": {
+      "main": [[{ "node": "Slack Success Attempt 3?", "type": "main", "index": 0 }]]
+    },
+    "Slack Success Attempt 3?": {
+      "main": [
+        [{ "node": "Sign Sales Notification Result", "type": "main", "index": 0 }],
+        [{ "node": "Slack 429 Retry Attempt 3?", "type": "main", "index": 0 }]
+      ]
+    },
+    "Slack 429 Retry Attempt 3?": {
+      "main": [
+        [{ "node": "Wait Before Slack Attempt 4", "type": "main", "index": 0 }],
+        [{ "node": "Sign Sales Notification Failure", "type": "main", "index": 0 }]
+      ]
+    },
+    "Wait Before Slack Attempt 4": {
+      "main": [[{ "node": "Slack chat.postMessage Attempt 4 of 4", "type": "main", "index": 0 }]]
+    },
+    "Slack chat.postMessage Attempt 4 of 4": {
+      "main": [
+        [{ "node": "Classify Slack Attempt 4", "type": "main", "index": 0 }],
+        [{ "node": "Classify Slack Attempt 4", "type": "main", "index": 0 }]
+      ]
+    },
+    "Classify Slack Attempt 4": {
+      "main": [
+        [{ "node": "Slack Success Attempt 4?", "type": "main", "index": 0 }],
+        [{ "node": "Sign Sales Notification Failure", "type": "main", "index": 0 }]
+      ]
+    },
+    "Slack Success Attempt 4?": {
+      "main": [
+        [{ "node": "Sign Sales Notification Result", "type": "main", "index": 0 }],
+        [{ "node": "Sign Sales Notification Failure", "type": "main", "index": 0 }]
+      ]
+    },
+    "Sign Sales Notification Result": {
+      "main": [[{ "node": "Post Authenticated Sales Result", "type": "main", "index": 0 }]]
+    },
+    "Sign Sales Notification Failure": {
+      "main": [[{ "node": "Post Authenticated Sales Failure", "type": "main", "index": 0 }]]
+    }
+  }
+}

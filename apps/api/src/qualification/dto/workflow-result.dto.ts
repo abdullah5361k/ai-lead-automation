@@ -92,9 +92,44 @@ export class CrmSyncPayloadDto {
   hubspotCompanyId!: string | null;
 }
 
+export class FollowUpGeneratedPayloadDto {
+  @Transform(({ value }) => trimString(value))
+  @IsString()
+  @IsNotEmpty()
+  @Length(1, 120)
+  subject!: string;
+
+  @Transform(({ value }) => trimString(value))
+  @IsString()
+  @IsNotEmpty()
+  @Length(1, 4000)
+  body!: string;
+}
+
+export class SalesNotificationPayloadDto {
+  @Transform(({ value }) => trimString(value))
+  @IsIn(['SLACK'])
+  provider!: 'SLACK';
+
+  @Transform(({ value }) => (value === null ? null : trimString(value)))
+  @IsOptional()
+  @IsString()
+  @Length(1, 255)
+  messageId!: string | null;
+}
+
 export class WorkflowResultDto {
-  @IsIn(['AI_QUALIFICATION_COMPLETED', 'CRM_SYNC_COMPLETED'])
-  type!: 'AI_QUALIFICATION_COMPLETED' | 'CRM_SYNC_COMPLETED';
+  @IsIn([
+    'AI_QUALIFICATION_COMPLETED',
+    'CRM_SYNC_COMPLETED',
+    'FOLLOW_UP_GENERATED',
+    'SALES_NOTIFICATION_COMPLETED',
+  ])
+  type!:
+    | 'AI_QUALIFICATION_COMPLETED'
+    | 'CRM_SYNC_COMPLETED'
+    | 'FOLLOW_UP_GENERATED'
+    | 'SALES_NOTIFICATION_COMPLETED';
 
   @IsString()
   @IsNotEmpty()
