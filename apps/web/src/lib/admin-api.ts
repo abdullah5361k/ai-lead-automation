@@ -40,6 +40,30 @@ export interface ReviewDetail {
   latestReview: Record<string, unknown> | null;
 }
 
+export interface WorkflowDetail {
+  workflowRunId: string;
+  leadId: string;
+  workflowType: string;
+  workflowVersion: string;
+  status: string;
+  attemptCount: number;
+  maxAttempts: number;
+  externalExecutionId: string | null;
+  resultFingerprint: string | null;
+  lastErrorCode: string | null;
+  lastErrorMessage: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  retryEligible: boolean;
+  retryBlockedReason: string | null;
+}
+
+interface LeadOperationsDetail {
+  workflowRuns: WorkflowDetail[];
+}
+
 async function adminRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
@@ -85,6 +109,22 @@ export function getReviewQueue(): Promise<{ items: ReviewQueueItem[] }> {
 
 export function getReviewDetail(leadId: string): Promise<ReviewDetail> {
   return adminRequest(`/api/admin/reviews/${encodeURIComponent(leadId)}`);
+}
+
+export function getLeadOperationsDetail(leadId: string): Promise<LeadOperationsDetail> {
+  return adminRequest(`/api/admin/leads/${encodeURIComponent(leadId)}`);
+}
+
+export function getWorkflowDetail(workflowRunId: string): Promise<WorkflowDetail> {
+  return adminRequest(`/api/admin/workflows/${encodeURIComponent(workflowRunId)}`);
+}
+
+export function retryWorkflow(
+  workflowRunId: string,
+): Promise<{ workflowRunId: string; status: 'PENDING' }> {
+  return adminRequest(`/api/admin/workflows/${encodeURIComponent(workflowRunId)}/retry`, {
+    method: 'POST',
+  });
 }
 
 export function submitReview(

@@ -11,6 +11,9 @@ import { ServiceAuthModule } from './common/service-auth/service-auth.module';
 import { QualificationModule } from './qualification/qualification.module';
 import { WorkflowsModule } from './workflows/workflows.module';
 
+const publicLeadRateLimitDefault = process.env.NODE_ENV === 'test' ? 1000 : 5;
+const publicApiRateLimitDefault = process.env.NODE_ENV === 'test' ? 1000 : 60;
+
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -54,6 +57,16 @@ import { WorkflowsModule } from './workflows/workflows.module';
         ADMIN_LOGIN_RATE_LIMIT_WINDOW_MS: Joi.number().integer().positive().default(900000),
         ADMIN_API_RATE_LIMIT_MAX: Joi.number().integer().positive().default(120),
         ADMIN_API_RATE_LIMIT_WINDOW_MS: Joi.number().integer().positive().default(60000),
+        PUBLIC_LEAD_RATE_LIMIT_MAX: Joi.number()
+          .integer()
+          .positive()
+          .default(publicLeadRateLimitDefault),
+        PUBLIC_LEAD_RATE_LIMIT_WINDOW_MS: Joi.number().integer().positive().default(600000),
+        PUBLIC_API_RATE_LIMIT_MAX: Joi.number()
+          .integer()
+          .positive()
+          .default(publicApiRateLimitDefault),
+        PUBLIC_API_RATE_LIMIT_WINDOW_MS: Joi.number().integer().positive().default(60000),
       }),
       validationOptions: {
         abortEarly: false,

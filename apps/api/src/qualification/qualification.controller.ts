@@ -3,7 +3,6 @@ import {
   Controller,
   HttpCode,
   HttpStatus,
-  Inject,
   Param,
   ParseUUIDPipe,
   Post,
@@ -14,12 +13,14 @@ import { N8nServiceAuthGuard } from '../common/service-auth/n8n-service-auth.gua
 import { WorkflowFailureDto } from './dto/workflow-failure.dto';
 // eslint-disable-next-line @typescript-eslint/consistent-type-imports
 import { WorkflowResultDto } from './dto/workflow-result.dto';
+import { WorkflowCallbackStateGuard } from './workflow-callback-state.guard';
+// eslint-disable-next-line @typescript-eslint/consistent-type-imports
 import { QualificationService } from './qualification.service';
 
 @Controller('internal/workflows')
-@UseGuards(N8nServiceAuthGuard)
+@UseGuards(N8nServiceAuthGuard, WorkflowCallbackStateGuard)
 export class QualificationController {
-  constructor(@Inject(QualificationService) private readonly qualification: QualificationService) {}
+  constructor(private readonly qualification: QualificationService) {}
 
   @Post(':workflowRunId/result')
   @HttpCode(HttpStatus.OK)

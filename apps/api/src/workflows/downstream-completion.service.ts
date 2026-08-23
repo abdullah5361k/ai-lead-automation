@@ -26,11 +26,31 @@ export class DownstreamCompletionService {
     leadId: string,
     now: Date,
   ): Promise<ProcessingStatus> {
+    return this.evaluateWithExcludedWorkflow(transaction, leadId, undefined, now);
+  }
+
+  async evaluateAfterRetryInTransaction(
+    transaction: TransactionClient,
+    leadId: string,
+    retriedWorkflowId: string,
+    now: Date,
+  ): Promise<ProcessingStatus> {
+    return this.evaluateWithExcludedWorkflow(transaction, leadId, retriedWorkflowId, now);
+  }
+
+  private async evaluateWithExcludedWorkflow(
+    transaction: TransactionClient,
+    leadId: string,
+    excludedWorkflowId: string | undefined,
+    now: Date,
+  ): Promise<ProcessingStatus> {
     const workflows = await transaction.workflowRun.findMany({
       where: { leadId, workflowType: { in: [...REQUIRED_DOWNSTREAM_TYPES] } },
-      select: { workflowType: true, status: true },
+      select: { id: true, workflowType: true, status: true },
     });
-    const status: ProcessingStatus = workflows.some((workflow) => workflow.status === 'FAILED')
+    const status: ProcessingStatus = workflows.some(
+      (workflow) => workflow.id !== excludedWorkflowId && workflow.status === 'FAILED',
+    )
       ? 'FAILED'
       : REQUIRED_DOWNSTREAM_TYPES.every((type) =>
             workflows.some(

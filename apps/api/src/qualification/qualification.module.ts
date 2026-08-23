@@ -8,6 +8,7 @@ import { QualificationController } from './qualification.controller';
 import { QualificationService } from './qualification.service';
 import { CrmSyncService } from '../crm/crm-sync.service';
 import { WorkflowsModule } from '../workflows/workflows.module';
+import { WorkflowCallbackStateGuard } from './workflow-callback-state.guard';
 
 @Module({
   imports: [WorkflowsModule],
@@ -20,6 +21,7 @@ import { WorkflowsModule } from '../workflows/workflows.module';
     QualificationScoringService,
     CrmSyncService,
     QualificationService,
+    WorkflowCallbackStateGuard,
   ],
 })
 export class QualificationModule {}

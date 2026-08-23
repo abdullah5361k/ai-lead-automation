@@ -7,9 +7,11 @@ import type { FormEvent } from 'react';
 
 import {
   AdminApiError,
+  getLeadOperationsDetail,
   getReviewDetail,
   submitReview,
   type ReviewDetail,
+  type WorkflowDetail,
 } from '../../../../lib/admin-api';
 
 const DECISIONS = ['HOT', 'QUALIFIED', 'LOW_FIT'] as const;
@@ -18,14 +20,18 @@ export default function AdminReviewDetailPage() {
   const params = useParams<{ leadId: string }>();
   const router = useRouter();
   const [detail, setDetail] = useState<ReviewDetail | null>(null);
+  const [workflows, setWorkflows] = useState<WorkflowDetail[]>([]);
   const [decision, setDecision] = useState<(typeof DECISIONS)[number]>('QUALIFIED');
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    void getReviewDetail(params.leadId)
-      .then(setDetail)
+    void Promise.all([getReviewDetail(params.leadId), getLeadOperationsDetail(params.leadId)])
+      .then(([reviewDetail, leadDetail]) => {
+        setDetail(reviewDetail);
+        setWorkflows(leadDetail.workflowRuns);
+      })
       .catch((caught: unknown) => {
         if (caught instanceof AdminApiError && caught.status === 401) {
           router.replace('/admin/login');
@@ -54,19 +60,21 @@ export default function AdminReviewDetailPage() {
     }
   }
 
-  if (error && !detail)
+  if (error && !detail) {
     return (
       <main>
         <p role="alert">{error}</p>
         <Link href="/admin/reviews">Back to queue</Link>
       </main>
     );
-  if (!detail?.qualification)
+  }
+  if (!detail?.qualification) {
     return (
       <main>
         <p>Loading review…</p>
       </main>
     );
+  }
 
   const lead = detail.lead;
   const interpretation = detail.qualification.aiInterpretation;
@@ -88,10 +96,24 @@ export default function AdminReviewDetailPage() {
         <dt>Request summary</dt>
         <dd>{String(interpretation.requestSummary ?? '')}</dd>
       </dl>
+      <h2>Workflows</h2>
+      <ul>
+        {workflows.map((workflow) => (
+          <li key={workflow.workflowRunId}>
+            <Link href={'/admin/workflows/' + workflow.workflowRunId}>
+              {workflow.workflowType} — {workflow.status}
+            </Link>
+            <span>
+              {' '}
+              Attempts: {workflow.attemptCount}/{workflow.maxAttempts}
+            </span>
+          </li>
+        ))}
+      </ul>
       <h2>Flags</h2>
       <ul>
         {detail.qualification.flags.map((flag) => (
-          <li key={String(flag.id ?? `${flag.type}-${flag.description}`)}>
+          <li key={String(flag.id ?? String(flag.type) + '-' + String(flag.description))}>
             {String(flag.type)} — {String(flag.severity)} — {String(flag.description)}
           </li>
         ))}

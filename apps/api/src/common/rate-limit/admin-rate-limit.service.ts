@@ -27,23 +27,25 @@ export class AdminRateLimitService {
   }
 
   consumeAdminRequest(key: string, limit: number, windowMs: number, now = Date.now()): boolean {
-    this.prune(now);
-    const bucketKey = `admin:${key}`;
-    const bucket = this.buckets.get(bucketKey);
-    if (bucket && bucket.expiresAt > now && bucket.count >= limit) {
-      return false;
-    }
+    return this.consume(`admin:${key}`, limit, windowMs, now);
+  }
 
-    this.increment(bucketKey, windowMs, now);
-    return true;
+  consumePublicRequest(key: string, limit: number, windowMs: number, now = Date.now()): boolean {
+    return this.consume(`public:${key}`, limit, windowMs, now);
   }
 
   prune(now = Date.now()): void {
     for (const [key, bucket] of this.buckets) {
-      if (bucket.expiresAt <= now) {
-        this.buckets.delete(key);
-      }
+      if (bucket.expiresAt <= now) this.buckets.delete(key);
     }
+  }
+
+  private consume(key: string, limit: number, windowMs: number, now: number): boolean {
+    this.prune(now);
+    const bucket = this.buckets.get(key);
+    if (bucket && bucket.expiresAt > now && bucket.count >= limit) return false;
+    this.increment(key, windowMs, now);
+    return true;
   }
 
   private increment(key: string, windowMs: number, now: number): void {
@@ -56,7 +58,6 @@ export class AdminRateLimitService {
       this.buckets.set(key, { count: 1, expiresAt: now + windowMs });
       return;
     }
-
     existing.count += 1;
   }
 }

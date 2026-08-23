@@ -3,20 +3,11 @@ import type { OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { SchedulerRegistry } from '@nestjs/schedule';
 
+import { logOperationalEvent, sanitizeOperationalMessage } from '../common/logging/operational';
 import { createSignedHeaders, NESTJS_SERVICE_ID } from '../common/service-auth/hmac';
 import { PrismaService } from '../prisma/prisma.service';
 import type { DispatchableWorkflowType } from './workflow-definitions';
 import { DownstreamCompletionService } from './downstream-completion.service';
-
-function sanitizeMessage(value: string): string {
-  return [...value]
-    .map((character) => {
-      const code = character.charCodeAt(0);
-      return code <= 31 || code === 127 ? ' ' : character;
-    })
-    .join('')
-    .slice(0, 500);
-}
 
 interface ClaimedWorkflow {
   id: string;
@@ -29,6 +20,7 @@ interface StaleWorkflow {
   id: string;
   lead_id: string;
   workflow_type: DispatchableWorkflowType;
+  attempt_count: number;
 }
 
 @Injectable()
@@ -52,7 +44,10 @@ export class WorkflowDispatcherService implements OnModuleInit, OnModuleDestroy 
       this.intervalName,
       setInterval(() => {
         void this.reconcileOnce().catch((error: unknown) => {
-          this.logger.error('Workflow reconciliation failed.', error);
+          logOperationalEvent(this.logger, 'scheduler_database_failure', {
+            requestId: 'scheduler',
+            errorMessage: sanitizeOperationalMessage(error),
+          });
         });
       }, intervalMs),
     );
@@ -68,9 +63,7 @@ export class WorkflowDispatcherService implements OnModuleInit, OnModuleDestroy 
   async reconcileOnce(): Promise<void> {
     await this.reconcileStaleRunning();
     const workflows = await this.claimPendingWorkflows();
-    for (const workflow of workflows) {
-      await this.dispatchOne(workflow);
-    }
+    for (const workflow of workflows) await this.dispatchOne(workflow);
   }
 
   async claimPendingWorkflows(): Promise<ClaimedWorkflow[]> {
@@ -78,7 +71,7 @@ export class WorkflowDispatcherService implements OnModuleInit, OnModuleDestroy 
     const maxAttempts = this.config.getOrThrow<number>('WORKFLOW_MAX_ATTEMPTS');
     const now = new Date();
 
-    return this.prisma.$transaction(async (transaction) => {
+    const claimed = await this.prisma.$transaction(async (transaction) => {
       const workflows = await transaction.$queryRaw<ClaimedWorkflow[]>`
         SELECT id, lead_id, workflow_type, attempt_count
         FROM workflow_runs
@@ -125,6 +118,19 @@ export class WorkflowDispatcherService implements OnModuleInit, OnModuleDestroy 
         attempt_count: workflow.attempt_count + 1,
       }));
     });
+
+    for (const workflow of claimed) {
+      logOperationalEvent(this.logger, 'workflow_claimed', {
+        requestId: 'scheduler',
+        workflowRunId: workflow.id,
+        leadId: workflow.lead_id,
+        workflowType: workflow.workflow_type,
+        attemptNumber: workflow.attempt_count,
+        status: 'RUNNING',
+        stateTransition: 'PENDING->RUNNING',
+      });
+    }
+    return claimed;
   }
 
   private async dispatchOne(workflow: ClaimedWorkflow): Promise<void> {
@@ -173,16 +179,24 @@ export class WorkflowDispatcherService implements OnModuleInit, OnModuleDestroy 
 
       if (response.status !== 202 || responseBody.accepted !== true) {
         await this.failDispatch(workflow, `n8n trigger returned HTTP ${response.status}.`);
+        return;
       }
+      logOperationalEvent(this.logger, 'workflow_dispatch_accepted', {
+        requestId: headers['X-Request-Id'],
+        workflowRunId: workflow.id,
+        leadId: workflow.lead_id,
+        workflowType: workflow.workflow_type,
+        attemptNumber: workflow.attempt_count,
+        status: 'RUNNING',
+      });
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : 'Dispatch request failed.';
-      await this.recordAmbiguousDispatch(workflow, message);
+      await this.recordAmbiguousDispatch(workflow, sanitizeOperationalMessage(error));
     }
   }
 
   private async failDispatch(workflow: ClaimedWorkflow, message: string): Promise<void> {
     const now = new Date();
-    const sanitized = sanitizeMessage(message);
+    const sanitized = sanitizeOperationalMessage(message);
     await this.prisma.$transaction(async (transaction) => {
       const current = await transaction.workflowRun.findUnique({
         where: { id: workflow.id },
@@ -214,10 +228,21 @@ export class WorkflowDispatcherService implements OnModuleInit, OnModuleDestroy 
         await this.downstreamCompletion.evaluateInTransaction(transaction, current.leadId, now);
       }
     });
+    logOperationalEvent(this.logger, 'workflow_dispatch_definitive_failure', {
+      requestId: 'scheduler',
+      workflowRunId: workflow.id,
+      leadId: workflow.lead_id,
+      workflowType: workflow.workflow_type,
+      attemptNumber: workflow.attempt_count,
+      status: 'FAILED',
+      stateTransition: 'RUNNING->FAILED',
+      errorCode: 'WORKFLOW_DISPATCH_FAILED',
+      errorMessage: sanitized,
+    });
   }
 
   private async recordAmbiguousDispatch(workflow: ClaimedWorkflow, message: string): Promise<void> {
-    const sanitized = sanitizeMessage(message);
+    const sanitized = sanitizeOperationalMessage(message);
     await this.prisma.workflowRun.updateMany({
       where: {
         id: workflow.id,
@@ -229,6 +254,16 @@ export class WorkflowDispatcherService implements OnModuleInit, OnModuleDestroy 
         lastErrorMessage: sanitized,
       },
     });
+    logOperationalEvent(this.logger, 'workflow_dispatch_ambiguous', {
+      requestId: 'scheduler',
+      workflowRunId: workflow.id,
+      leadId: workflow.lead_id,
+      workflowType: workflow.workflow_type,
+      attemptNumber: workflow.attempt_count,
+      status: 'RUNNING',
+      errorCode: 'NETWORK_TIMEOUT',
+      errorMessage: sanitized,
+    });
   }
 
   async reconcileStaleRunning(): Promise<void> {
@@ -236,9 +271,9 @@ export class WorkflowDispatcherService implements OnModuleInit, OnModuleDestroy 
     const staleBefore = new Date(Date.now() - timeoutMs);
     const now = new Date();
 
-    await this.prisma.$transaction(async (transaction) => {
-      const stale = await transaction.$queryRaw<StaleWorkflow[]>`
-        SELECT id, lead_id, workflow_type
+    const stale = await this.prisma.$transaction(async (transaction) => {
+      const workflows = await transaction.$queryRaw<StaleWorkflow[]>`
+        SELECT id, lead_id, workflow_type, attempt_count
         FROM workflow_runs
         WHERE workflow_type IN (
           'LEAD_QUALIFICATION'::workflow_type,
@@ -252,7 +287,7 @@ export class WorkflowDispatcherService implements OnModuleInit, OnModuleDestroy 
         FOR UPDATE SKIP LOCKED
       `;
 
-      for (const workflow of stale) {
+      for (const workflow of workflows) {
         await transaction.workflowRun.update({
           where: { id: workflow.id },
           data: {
@@ -272,6 +307,20 @@ export class WorkflowDispatcherService implements OnModuleInit, OnModuleDestroy 
           await this.downstreamCompletion.evaluateInTransaction(transaction, workflow.lead_id, now);
         }
       }
+      return workflows;
     });
+
+    for (const workflow of stale) {
+      logOperationalEvent(this.logger, 'workflow_stale', {
+        requestId: 'scheduler',
+        workflowRunId: workflow.id,
+        leadId: workflow.lead_id,
+        workflowType: workflow.workflow_type,
+        attemptNumber: workflow.attempt_count,
+        status: 'FAILED',
+        stateTransition: 'RUNNING->FAILED',
+        errorCode: 'WORKFLOW_STALE',
+      });
+    }
   }
 }

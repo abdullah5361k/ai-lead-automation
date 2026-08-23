@@ -138,6 +138,9 @@ export class QualificationService {
       if (workflow.attempt_count !== result.attemptNumber) {
         fail(HttpStatus.CONFLICT, 'STALE_WORKFLOW_ATTEMPT', 'The workflow attempt is stale.');
       }
+      if (workflow.status === 'PENDING') {
+        fail(HttpStatus.CONFLICT, 'CONFLICT', 'The workflow is pending a new attempt.');
+      }
       if (workflow.status !== 'RUNNING') {
         fail(
           HttpStatus.BAD_REQUEST,
@@ -363,6 +366,9 @@ export class QualificationService {
           return { accepted: true, duplicate: true, status: 'FAILED' as const };
         }
         fail(HttpStatus.CONFLICT, 'WORKFLOW_ALREADY_COMPLETED', 'The workflow already failed.');
+      }
+      if (workflow.status === 'PENDING') {
+        fail(HttpStatus.CONFLICT, 'CONFLICT', 'The workflow is pending a new attempt.');
       }
       if (workflow.status !== 'RUNNING') {
         fail(
