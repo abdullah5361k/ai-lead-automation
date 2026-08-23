@@ -105,6 +105,20 @@ enum AuditEventType {
   @@map("audit_event_type")
 }
 
+enum AdminRole {
+  ADMIN
+
+  @@map("admin_role")
+}
+
+enum HumanDecision {
+  HOT
+  QUALIFIED
+  LOW_FIT
+
+  @@map("human_decision")
+}
+
 enum SignalLevel {
   HIGH
   MEDIUM
@@ -144,6 +158,21 @@ enum QualificationFlagSeverity {
   @@map("qualification_flag_severity")
 }
 
+model AdminUser {
+  id           String    @id @default(uuid()) @db.Uuid
+  email        String    @unique @db.VarChar(254)
+  passwordHash String    @map("password_hash") @db.Text
+  role         AdminRole @default(ADMIN)
+  isActive     Boolean   @default(true) @map("is_active")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  resolvedFlags QualificationFlag[] @relation("QualificationFlagResolvedBy")
+  reviews       LeadReview[]
+
+  @@map("admin_users")
+}
+
 model Lead {
   id                     String            @id @default(uuid()) @db.Uuid
   firstName              String            @map("first_name") @db.VarChar(100)
@@ -168,11 +197,12 @@ model Lead {
   createdAt              DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt              DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  workflowRuns        WorkflowRun[]
-  auditLogs           AuditLog[]
+  workflowRuns       WorkflowRun[]
+  auditLogs          AuditLog[]
   qualifications     LeadQualification[]
   qualificationFlags QualificationFlag[]
-  followUpDrafts    FollowUpDraft[]
+  reviews            LeadReview[]
+  followUpDrafts     FollowUpDraft[]
 
   @@index([email])
   @@index([companyDomain])
@@ -200,7 +230,7 @@ model WorkflowRun {
   createdAt           DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt           DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  lead Lead @relation(fields: [leadId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  lead          Lead           @relation(fields: [leadId], references: [id], onDelete: Restrict, onUpdate: Cascade)
   followUpDraft FollowUpDraft?
 
   @@index([leadId, workflowType, status])
@@ -208,15 +238,15 @@ model WorkflowRun {
 }
 
 model FollowUpDraft {
-  id                String      @id @default(uuid()) @db.Uuid
-  leadId            String      @map("lead_id") @db.Uuid
-  workflowRunId     String      @unique @map("workflow_run_id") @db.Uuid
-  subject           String      @db.VarChar(120)
-  body              String      @db.Text
-  aiModel           String      @map("ai_model") @db.VarChar(255)
-  promptVersion     String      @map("prompt_version") @db.VarChar(255)
-  createdAt         DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt         DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id            String   @id @default(uuid()) @db.Uuid
+  leadId        String   @map("lead_id") @db.Uuid
+  workflowRunId String   @unique @map("workflow_run_id") @db.Uuid
+  subject       String   @db.VarChar(120)
+  body          String   @db.Text
+  aiModel       String   @map("ai_model") @db.VarChar(255)
+  promptVersion String   @map("prompt_version") @db.VarChar(255)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   lead        Lead        @relation(fields: [leadId], references: [id], onDelete: Restrict, onUpdate: Cascade)
   workflowRun WorkflowRun @relation(fields: [workflowRunId], references: [id], onDelete: Restrict, onUpdate: Cascade)
@@ -240,33 +270,34 @@ model AuditLog {
 }
 
 model LeadQualification {
-  id                        String               @id @default(uuid()) @db.Uuid
-  leadId                    String               @map("lead_id") @db.Uuid
-  serviceMatch              SignalLevel          @map("service_match")
-  buyingIntent              SignalLevel          @map("buying_intent")
-  problemClarity            SignalLevel          @map("problem_clarity")
-  urgency                   SignalLevel          @map("urgency")
-  decisionMakerSignal       DecisionMakerSignal  @map("decision_maker_signal")
-  requestSummary            String               @map("request_summary") @db.VarChar(1000)
-  explicitBudgetText        String?              @map("explicit_budget_text") @db.VarChar(500)
-  explicitTimelineText      String?              @map("explicit_timeline_text") @db.VarChar(500)
-  explicitServiceText       String?              @map("explicit_service_text") @db.VarChar(500)
-  aiConfidence              Float                @map("ai_confidence") @db.DoublePrecision
-  serviceFitScore           Int                  @map("service_fit_score") @db.SmallInt
-  budgetScore               Int                  @map("budget_score") @db.SmallInt
-  intentScore               Int                  @map("intent_score") @db.SmallInt
-  timelineScore             Int                  @map("timeline_score") @db.SmallInt
-  companyFitScore           Int                  @map("company_fit_score") @db.SmallInt
-  submissionQualityScore    Int                  @map("submission_quality_score") @db.SmallInt
-  totalScore                Int                  @map("total_score") @db.SmallInt
+  id                        String              @id @default(uuid()) @db.Uuid
+  leadId                    String              @map("lead_id") @db.Uuid
+  serviceMatch              SignalLevel         @map("service_match")
+  buyingIntent              SignalLevel         @map("buying_intent")
+  problemClarity            SignalLevel         @map("problem_clarity")
+  urgency                   SignalLevel         @map("urgency")
+  decisionMakerSignal       DecisionMakerSignal @map("decision_maker_signal")
+  requestSummary            String              @map("request_summary") @db.VarChar(1000)
+  explicitBudgetText        String?             @map("explicit_budget_text") @db.VarChar(500)
+  explicitTimelineText      String?             @map("explicit_timeline_text") @db.VarChar(500)
+  explicitServiceText       String?             @map("explicit_service_text") @db.VarChar(500)
+  aiConfidence              Float               @map("ai_confidence") @db.DoublePrecision
+  serviceFitScore           Int                 @map("service_fit_score") @db.SmallInt
+  budgetScore               Int                 @map("budget_score") @db.SmallInt
+  intentScore               Int                 @map("intent_score") @db.SmallInt
+  timelineScore             Int                 @map("timeline_score") @db.SmallInt
+  companyFitScore           Int                 @map("company_fit_score") @db.SmallInt
+  submissionQualityScore    Int                 @map("submission_quality_score") @db.SmallInt
+  totalScore                Int                 @map("total_score") @db.SmallInt
   automatedTier             QualificationTier   @map("automated_tier")
-  aiModel                   String               @map("ai_model") @db.VarChar(255)
-  promptVersion             String               @map("prompt_version") @db.VarChar(255)
-  qualificationRulesVersion String               @map("qualification_rules_version") @db.VarChar(255)
-  createdAt                 DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  aiModel                   String              @map("ai_model") @db.VarChar(255)
+  promptVersion             String              @map("prompt_version") @db.VarChar(255)
+  qualificationRulesVersion String              @map("qualification_rules_version") @db.VarChar(255)
+  createdAt                 DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  lead  Lead               @relation(fields: [leadId], references: [id], onDelete: Restrict, onUpdate: Cascade)
-  flags QualificationFlag[]
+  lead    Lead                @relation(fields: [leadId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  flags   QualificationFlag[]
+  reviews LeadReview[]
 
   @@index([leadId, createdAt(sort: Desc)], map: "lead_qualifications_latest_idx")
   @@map("lead_qualifications")
@@ -284,9 +315,31 @@ model QualificationFlag {
   resolvedAt      DateTime?                 @map("resolved_at") @db.Timestamptz(6)
   createdAt       DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  lead          Lead               @relation(fields: [leadId], references: [id], onDelete: Restrict, onUpdate: Cascade)
-  qualification LeadQualification? @relation(fields: [qualificationId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  lead            Lead               @relation(fields: [leadId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  qualification   LeadQualification? @relation(fields: [qualificationId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  resolvedByAdmin AdminUser?         @relation("QualificationFlagResolvedBy", fields: [resolvedBy], references: [id], onDelete: Restrict, onUpdate: Cascade)
 
   @@index([leadId, resolved], map: "qualification_flags_unresolved_idx")
   @@map("qualification_flags")
+}
+
+model LeadReview {
+  id              String            @id @default(uuid()) @db.Uuid
+  leadId          String            @map("lead_id") @db.Uuid
+  qualificationId String            @map("qualification_id") @db.Uuid
+  automatedTier   QualificationTier @map("automated_tier")
+  calculatedScore Int               @map("calculated_score") @db.SmallInt
+  humanDecision   HumanDecision     @map("human_decision")
+  reviewerId      String            @map("reviewer_id") @db.Uuid
+  reason          String            @db.Text
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  lead          Lead              @relation(fields: [leadId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  qualification LeadQualification @relation(fields: [qualificationId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  reviewer      AdminUser         @relation(fields: [reviewerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@unique([qualificationId], map: "lead_reviews_qualification_id_key")
+  @@index([leadId, createdAt(sort: Desc)], map: "lead_reviews_lead_created_idx")
+  @@index([qualificationId, createdAt(sort: Desc)], map: "lead_reviews_qualification_created_idx")
+  @@map("lead_reviews")
 }

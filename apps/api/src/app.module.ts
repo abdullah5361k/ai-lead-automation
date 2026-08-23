@@ -5,6 +5,8 @@ import Joi from 'joi';
 import { HealthModule } from './health/health.module';
 import { LeadsModule } from './leads/leads.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { AuthModule } from './auth/auth.module';
+import { AdminModule } from './admin/admin.module';
 import { ServiceAuthModule } from './common/service-auth/service-auth.module';
 import { QualificationModule } from './qualification/qualification.module';
 import { WorkflowsModule } from './workflows/workflows.module';
@@ -19,6 +21,16 @@ import { WorkflowsModule } from './workflows/workflows.module';
         PORT: Joi.number().port().default(3001),
         DATABASE_URL: Joi.string().uri().required(),
         TEST_DATABASE_URL: Joi.string().uri().optional(),
+        ADMIN_JWT_SECRET: Joi.string()
+          .custom((value, helpers) => {
+            if (Buffer.byteLength(value, 'utf8') < 32) {
+              return helpers.message({
+                custom: 'ADMIN_JWT_SECRET must contain at least 32 UTF-8 bytes.',
+              });
+            }
+            return value;
+          })
+          .required(),
         ALLOWED_ORIGIN: Joi.string()
           .uri({ scheme: ['http', 'https'] })
           .required(),
@@ -38,6 +50,10 @@ import { WorkflowsModule } from './workflows/workflows.module';
         WORKFLOW_DISPATCH_TIMEOUT_MS: Joi.number().integer().positive().default(10000),
         WORKFLOW_TIMEOUT_MS: Joi.number().integer().positive().default(300000),
         WORKFLOW_MAX_ATTEMPTS: Joi.number().integer().min(1).default(3),
+        ADMIN_LOGIN_RATE_LIMIT_MAX: Joi.number().integer().positive().default(5),
+        ADMIN_LOGIN_RATE_LIMIT_WINDOW_MS: Joi.number().integer().positive().default(900000),
+        ADMIN_API_RATE_LIMIT_MAX: Joi.number().integer().positive().default(120),
+        ADMIN_API_RATE_LIMIT_WINDOW_MS: Joi.number().integer().positive().default(60000),
       }),
       validationOptions: {
         abortEarly: false,
@@ -45,6 +61,8 @@ import { WorkflowsModule } from './workflows/workflows.module';
       },
     }),
     PrismaModule,
+    AuthModule,
+    AdminModule,
     ServiceAuthModule,
     HealthModule,
     LeadsModule,

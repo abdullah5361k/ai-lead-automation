@@ -40,6 +40,7 @@ describe('Milestone 3 workflow dispatcher', () => {
   });
 
   beforeEach(async () => {
+    await prisma.leadReview.deleteMany();
     await prisma.followUpDraft.deleteMany();
     await prisma.qualificationFlag.deleteMany();
     await prisma.leadQualification.deleteMany();

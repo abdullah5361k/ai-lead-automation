@@ -112,6 +112,7 @@ describe('Milestone 2 qualification callback', () => {
     prisma = app.get(PrismaService);
   });
   beforeEach(async () => {
+    await prisma.leadReview.deleteMany();
     await prisma.followUpDraft.deleteMany();
     await prisma.qualificationFlag.deleteMany();
     await prisma.leadQualification.deleteMany();

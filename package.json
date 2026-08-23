@@ -31,7 +31,8 @@
     "db:migrate:dev": "pnpm --filter @ai-lead-automation/api prisma:migrate:dev",
     "db:migrate:deploy": "pnpm --filter @ai-lead-automation/api prisma:migrate:deploy",
     "db:migrate:status": "pnpm --filter @ai-lead-automation/api prisma:migrate:status",
-    "db:test:migrate:reset": "node scripts/db-test-migrate-reset.mjs"
+    "db:test:migrate:reset": "node scripts/db-test-migrate-reset.mjs",
+    "admin:bootstrap": "pnpm --filter @ai-lead-automation/api build && node apps/api/dist/bootstrap/admin-bootstrap.js"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.1",

@@ -23,6 +23,7 @@ export async function createApplication() {
   );
   app.enableCors({
     origin: config.getOrThrow<string>('ALLOWED_ORIGIN'),
+    credentials: true,
   });
 
   return app;

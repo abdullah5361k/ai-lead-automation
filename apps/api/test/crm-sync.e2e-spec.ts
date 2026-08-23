@@ -137,6 +137,7 @@ describe('Milestone 4 CRM synchronization', () => {
   });
 
   beforeEach(async () => {
+    await prisma.leadReview.deleteMany();
     await prisma.followUpDraft.deleteMany();
     await prisma.qualificationFlag.deleteMany();
     await prisma.leadQualification.deleteMany();
