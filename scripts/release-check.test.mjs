@@ -14,10 +14,10 @@ const valid = {
   OPENAI_FOLLOW_UP_MODEL: 'follow-up-model',
   LEAD_FOLLOW_UP_PROMPT_VERSION: 'lead-follow-up-v1',
   QUALIFICATION_RULES_VERSION: 'qualification-rules-v1',
-  N8N_QUALIFICATION_WEBHOOK_URL: 'https://n8n.example.com/qualification',
-  N8N_CRM_SYNC_WEBHOOK_URL: 'https://n8n.example.com/crm',
-  N8N_FOLLOW_UP_WEBHOOK_URL: 'https://n8n.example.com/follow-up',
-  N8N_SALES_NOTIFICATION_WEBHOOK_URL: 'https://n8n.example.com/sales',
+  N8N_QUALIFICATION_WEBHOOK_URL: 'https://n8n.example.com/webhook/lead-qualification-v1',
+  N8N_CRM_SYNC_WEBHOOK_URL: 'https://n8n.example.com/webhook/crm-sync-v1',
+  N8N_FOLLOW_UP_WEBHOOK_URL: 'https://n8n.example.com/webhook/follow-up-generation-v1',
+  N8N_SALES_NOTIFICATION_WEBHOOK_URL: 'https://n8n.example.com/webhook/sales-notification-v1',
 };
 
 test('release check validates presence and format without requiring provider-owned secrets', () => {
@@ -28,4 +28,25 @@ test('release check reports missing values without exposing any value', () => {
   const errors = validateEnvironment({ ...valid, ADMIN_JWT_SECRET: undefined });
   assert.ok(errors.some((error) => error.includes('ADMIN_JWT_SECRET')));
   assert.ok(errors.every((error) => !error.includes('aaaa')));
+});
+
+test('release check preserves production rate-limit defaults', () => {
+  assert.deepEqual(
+    validateEnvironment({
+      ...valid,
+      NODE_ENV: 'production',
+      PUBLIC_LEAD_RATE_LIMIT_MAX: '1000',
+    }).filter((error) => error.includes('PUBLIC_LEAD_RATE_LIMIT_MAX')),
+    ['PUBLIC_LEAD_RATE_LIMIT_MAX must retain the approved production value.'],
+  );
+});
+
+test('release check validates workflow webhook paths and prompt versions', () => {
+  const errors = validateEnvironment({
+    ...valid,
+    N8N_CRM_SYNC_WEBHOOK_URL: 'https://n8n.example.com/wrong-path',
+    LEAD_FOLLOW_UP_PROMPT_VERSION: 'lead-follow-up-v2',
+  });
+  assert.ok(errors.some((error) => error.includes('N8N_CRM_SYNC_WEBHOOK_URL')));
+  assert.ok(errors.some((error) => error.includes('LEAD_FOLLOW_UP_PROMPT_VERSION')));
 });

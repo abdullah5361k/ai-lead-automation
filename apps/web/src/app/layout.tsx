@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react';
 import type { Metadata } from 'next';
+import './globals.css';
 
 export const metadata: Metadata = {
   title: 'AI Lead Automation',
-  description: 'Milestone 0 application foundation',
+  description: 'AI-assisted inbound lead qualification and sales routing',
 };
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {

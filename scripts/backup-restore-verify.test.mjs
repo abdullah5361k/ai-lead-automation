@@ -5,6 +5,7 @@ import {
   BACKUP_RESTORE_DATABASE,
   BACKUP_SOURCE_DATABASE,
   assertDisposableTarget,
+  assertDistinctBackupTargets,
   parseDatabaseUrl,
   replaceDatabaseName,
 } from './backup-restore-verify.mjs';
@@ -28,5 +29,28 @@ test('backup targets are explicit disposable databases', () => {
         'ai_lead_automation_test',
       ),
     /protected normal database/,
+  );
+  assert.throws(() => parseDatabaseUrl('DATABASE_URL', undefined), /is required/);
+  assert.throws(
+    () => parseDatabaseUrl('DATABASE_URL', 'not-a-database-url'),
+    /valid PostgreSQL URL/,
+  );
+  assert.throws(
+    () =>
+      assertDistinctBackupTargets(
+        normal,
+        normal,
+        'postgresql://user:password@localhost:55432/ai_lead_automation_backup_restore',
+      ),
+    /must not equal DATABASE_URL/,
+  );
+  assert.throws(
+    () =>
+      assertDistinctBackupTargets(
+        normal,
+        'postgresql://user:password@localhost:55432/ai_lead_automation_backup_source',
+        'postgresql://user:password@localhost:55432/ai_lead_automation_backup_source',
+      ),
+    /must differ/,
   );
 });

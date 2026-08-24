@@ -1,4 +1,4 @@
-import { closeSync, existsSync, openSync, unlinkSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readFileSync, unlinkSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -48,6 +48,22 @@ export function assertDisposableTarget(name, value, expectedDatabaseName) {
     throw new Error(name + ' cannot target a protected normal database.');
   }
   return target;
+}
+
+export function assertDistinctBackupTargets(normalValue, sourceValue, restoreValue) {
+  const normal = parseDatabaseUrl('DATABASE_URL', normalValue);
+  const source = parseDatabaseUrl('BACKUP_SOURCE_DATABASE_URL', sourceValue);
+  const restore = parseDatabaseUrl('BACKUP_RESTORE_DATABASE_URL', restoreValue);
+  if (
+    databaseIdentity(source) === databaseIdentity(normal) ||
+    databaseIdentity(restore) === databaseIdentity(normal)
+  ) {
+    throw new Error('Backup verification targets must not equal DATABASE_URL.');
+  }
+  if (databaseIdentity(source) === databaseIdentity(restore)) {
+    throw new Error('Backup source and restore targets must differ.');
+  }
+  return { normal, source, restore };
 }
 
 function run(command, args, options = {}) {
@@ -156,28 +172,11 @@ function verifyRestoredState(databaseUrl, databaseName) {
 }
 
 export async function verifyBackupRestore() {
-  const normal = parseDatabaseUrl('DATABASE_URL', process.env.DATABASE_URL);
   const sourceUrl = replaceDatabaseName(process.env.DATABASE_URL, BACKUP_SOURCE_DATABASE);
   const restoreUrl = replaceDatabaseName(process.env.DATABASE_URL, BACKUP_RESTORE_DATABASE);
-  const source = assertDisposableTarget(
-    'BACKUP_SOURCE_DATABASE_URL',
-    sourceUrl,
-    BACKUP_SOURCE_DATABASE,
-  );
-  const restore = assertDisposableTarget(
-    'BACKUP_RESTORE_DATABASE_URL',
-    restoreUrl,
-    BACKUP_RESTORE_DATABASE,
-  );
-  if (
-    databaseIdentity(source) === databaseIdentity(normal) ||
-    databaseIdentity(restore) === databaseIdentity(normal)
-  ) {
-    throw new Error('Backup verification targets must not equal DATABASE_URL.');
-  }
-  if (databaseIdentity(source) === databaseIdentity(restore)) {
-    throw new Error('Backup source and restore targets must differ.');
-  }
+  assertDisposableTarget('BACKUP_SOURCE_DATABASE_URL', sourceUrl, BACKUP_SOURCE_DATABASE);
+  assertDisposableTarget('BACKUP_RESTORE_DATABASE_URL', restoreUrl, BACKUP_RESTORE_DATABASE);
+  assertDistinctBackupTargets(process.env.DATABASE_URL, sourceUrl, restoreUrl);
 
   const artifact = path.join('/tmp', 'ai-lead-automation-' + process.pid + '.dump');
   let artifactFd;
@@ -248,6 +247,26 @@ export async function verifyBackupRestore() {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const loadEnvFile = (filePath) => {
+    try {
+      for (const line of readFileSync(filePath, 'utf8').split(/\r?\n/u)) {
+        const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/u);
+        if (!match || process.env[match[1]] !== undefined) continue;
+        let value = match[2];
+        if (
+          (value.startsWith('"') && value.endsWith('"')) ||
+          (value.startsWith("'") && value.endsWith("'"))
+        ) {
+          value = value.slice(1, -1);
+        }
+        process.env[match[1]] = value;
+      }
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  };
+  loadEnvFile(path.join(root, '.env'));
+  loadEnvFile(path.join(root, 'apps/api/.env'));
   verifyBackupRestore().catch((error) => {
     console.error(error instanceof Error ? error.message : 'Backup/restore verification failed.');
     process.exitCode = 1;

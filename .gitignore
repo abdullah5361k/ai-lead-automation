@@ -21,4 +21,6 @@ tmp/
 test-results/
 playwright-report/
 docs/
-README.md
+!docs/
+!docs/**
+!README.md
