@@ -1,129 +1,157 @@
 # AI Lead Automation
 
-## Overview
+AI Lead Automation is an end-to-end AI-assisted lead qualification and sales
+workflow system for inbound service enquiries. It turns an unstructured lead
+request into a durable, reviewable sales process: AI interprets the request,
+NestJS applies deterministic business rules, uncertain leads go to human
+review, and approved leads continue through CRM synchronization, follow-up
+draft generation, and sales notification.
 
-AI Lead Automation is a portfolio/demo system for handling inbound B2B
-service enquiries. It combines bounded AI interpretation with deterministic
-NestJS qualification, human review, CRM synchronization, follow-up drafting,
-and sales notification.
-
-The project demonstrates a complete workflow with PostgreSQL as the system of
-record. It does not claim production traffic, customer outcomes, or a
-commercial SLA.
-
-## What the System Does
-
-1. A prospect submits a lead through the public form or `POST /api/leads`.
-2. NestJS normalizes and deduplicates the request, persists it, and creates a
-   durable qualification workflow run.
-3. n8n retrieves canonical context, calls the configured AI provider, and
-   returns a typed authenticated callback.
-4. NestJS evaluates the AI interpretation with deterministic scoring and
-   chooses `HOT`, `QUALIFIED`, `NEEDS_REVIEW`, or
-   `LOW_FIT`.
-5. `HOT` and `QUALIFIED` leads continue through HubSpot, follow-up
-   draft, and Slack workflows.
-6. `NEEDS_REVIEW` leads wait for an authenticated administrator decision.
-7. Failed technical workflows can be recovered through the approved,
-   concurrency-safe retry contract.
-
-## Architecture
+The authority boundary is explicit. AI produces a bounded interpretation;
+NestJS owns validation, scoring, qualification tiers, duplicate handling,
+human review, workflow state, and recovery decisions. n8n orchestrates provider
+communication but never becomes the system of record.
 
 ```mermaid
-flowchart TD
-  Browser[Browser / public or admin UI] --> Next[Next.js]
-  Next --> Nest[NestJS API]
-  Nest --> Postgres[(PostgreSQL)]
+flowchart LR
+  Browser[Browser] --> Next[Next.js]
+  Next --> Nest[NestJS]
+  Nest --> DB[(PostgreSQL)]
   Nest -->|signed orchestration request| N8N[n8n]
   N8N --> OpenAI[OpenAI]
   N8N --> HubSpot[HubSpot]
   N8N --> Slack[Slack]
-  OpenAI -->|signed callback| Nest
-  HubSpot -->|signed callback| Nest
-  Slack -->|signed callback| Nest
-  Nest --> Postgres
+  OpenAI -->|authenticated callback| Nest
+  HubSpot -->|authenticated callback| Nest
+  Slack -->|authenticated callback| Nest
+  Nest --> DB
 ```
 
-NestJS owns canonical business state, deterministic scoring, tiering, duplicate
-rules, human review, idempotency, and workflow lifecycle. n8n owns
-orchestration, provider communication, and bounded provider retries. Providers
-never write directly to PostgreSQL.
+## Why This System Exists
 
-## Workflow
+Inbound enquiries are commonly interpreted manually, scored inconsistently,
+entered into a CRM, followed up, and routed to sales as disconnected tasks.
+AI Lead Automation coordinates that process while preserving a deterministic
+business boundary, human control for uncertain cases, durable state, and safe
+recovery from external-system failures.
 
-### Automatic Qualification Path
+## Core Capabilities
 
-```text
-public lead form
-  -> NestJS validation and PostgreSQL persistence
-  -> durable qualification run
-  -> n8n and AI interpretation
-  -> deterministic NestJS score and tier
-  -> CRM sync
-  -> follow-up draft
-  -> Slack notification
-  -> COMPLETED
-```
+- AI-assisted interpretation of inbound project enquiries
+- deterministic 100-point qualification and tier assignment
+- exact and potential duplicate detection
+- human-in-the-loop review for low-confidence or contradictory requests
+- HubSpot contact and company synchronization
+- AI-generated follow-up drafts
+- Slack sales notifications
+- durable workflow execution with restart recovery
+- idempotency, attempt-number protection, stale reconciliation, and safe retry
+- authenticated service callbacks and structured redacted logging
+- PostgreSQL backup and restore verification
 
-`LOW_FIT` completes without normal downstream side effects.
-`NEEDS_REVIEW` enters the administrator queue instead.
+## How It Works
 
-### Human Review Path
+1. A lead submits an enquiry through the public Next.js form.
+2. NestJS validates, normalizes, persists, and deduplicates the request.
+3. A persisted qualification workflow asks n8n to obtain a structured AI
+   interpretation.
+4. NestJS evaluates the interpretation with deterministic qualification rules.
+5. `HOT` and `QUALIFIED` leads continue through CRM sync, follow-up generation,
+   and sales notification.
+6. `LOW_FIT` leads complete without downstream side effects.
+7. `NEEDS_REVIEW` leads wait in the authenticated admin queue until a reviewer
+   chooses `HOT`, `QUALIFIED`, or `LOW_FIT`.
 
-```text
-NEEDS_REVIEW
-  -> WAITING_FOR_REVIEW
-  -> admin login
-  -> review queue and detail
-  -> HOT, QUALIFIED, or LOW_FIT decision with reason
-  -> existing downstream pipeline when applicable
-```
+## Architecture
 
-## Reliability Model
+NestJS owns canonical business state, validation, deterministic scoring,
+duplicate rules, human review, idempotency, workflow lifecycle, and recovery.
+PostgreSQL is the system of record. n8n owns orchestration and provider
+communication. Providers never write directly to PostgreSQL, and n8n
+workflows do not chain application workflows together.
 
-- PostgreSQL is the source of truth.
-- Persisted `PENDING` runs survive process restarts.
+## AI vs Deterministic Business Logic
+
+AI is used for interpretation, including service fit, buying intent, problem
+clarity, urgency, decision-maker signal, and a bounded request summary. The
+result is schema-validated before it enters the domain layer.
+
+NestJS remains authoritative for the final score, qualification tier,
+review-required precedence, duplicate behavior, downstream workflow creation,
+and completion state. The AI prompt does not contain the final scoring engine.
+
+The complete interpretation and qualification contracts are documented in
+[docs/02-business-rules.md](docs/02-business-rules.md),
+[docs/06-ai-qualification.md](docs/06-ai-qualification.md), and
+[docs/07-n8n-workflows.md](docs/07-n8n-workflows.md).
+
+## Qualification and Human Review
+
+The qualification engine calculates the approved 100-point score and applies
+the configured tier thresholds. Low confidence, contradiction, and other
+review-required conditions take precedence over automatic downstream routing.
+
+Administrators can inspect the original enquiry, AI interpretation, score,
+confidence, flags, and existing workflow state. A review decision records the
+qualification identity, reviewer, reason, and applicable flag resolution while
+preserving the automated score as historical context.
+
+## Workflow Reliability
+
+- `PENDING` workflow runs are persisted before dispatch and survive restarts.
 - Logical workflow IDs and idempotency keys remain stable across attempts.
-- Dispatcher claims increment the attempt count exactly once.
-- Callback attempt numbers prevent stale results from overwriting newer state.
-- HubSpot uses search-before-create/recovery semantics.
-- Follow-up drafts are unique per logical workflow run.
-- Ambiguous Slack delivery is marked for investigation and is not blindly
-  retried.
-- CRM stale executions are blocked from normal manual retry.
-- `/health` is liveness; `/ready` checks PostgreSQL readiness only.
+- PostgreSQL locking protects dispatcher, retry, review, and reconciliation
+  races.
+- Attempt numbers reject callbacks from older external executions.
+- Successful workflows cannot be manually replayed.
+- CRM stale executions are blocked from normal retry.
+- Ambiguous Slack delivery is surfaced and normal retry is disabled to avoid
+  duplicate notifications.
+- Provider retries remain bounded and workflow failures are durable.
+- Structured logs carry operational correlation without raw provider payloads.
+- `/health` provides liveness and `/ready` checks PostgreSQL readiness.
+
+## Security
+
+The system uses Argon2id password hashes, short-lived HS256 admin session
+cookies, active-admin checks, exact Origin protection, explicit CORS, HMAC
+service authentication, timing-safe signature checks, bounded request bodies,
+public and admin rate limits, request correlation, and error/log redaction.
+
+Secrets are supplied through environment configuration. They are not stored in
+source-controlled workflows, screenshots, documentation, or verification
+fixtures.
 
 ## Technology Stack
 
-- Node.js 24.19.0
-- pnpm 11.21.0
-- NestJS and TypeScript
-- Next.js and React
-- PostgreSQL 18.6
-- Prisma and Prisma Migrate
+- Node.js 24.19.0 and pnpm 11.21.0
+- Next.js, React, and TypeScript
+- NestJS
+- PostgreSQL, Prisma, and Prisma Migrate
 - n8n 2.36.2
-- OpenAI, HubSpot, and Slack provider boundaries
+- OpenAI, HubSpot, and Slack integration boundaries
 
 ## Repository Structure
 
 ```text
-apps/api/             NestJS API, Prisma schema, migrations, tests
-apps/web/             Next.js public and admin UI
-automation/n8n/       Source-controlled n8n workflows
-automation/prompts/   Read-only mounted prompt files
-scripts/              Safety, provider, demo, backup, and release tooling
-docs/                 Product, architecture, API, security, and test specs
+apps/api/             NestJS API, domain logic, Prisma schema, and tests
+apps/web/             Next.js public form and authenticated admin UI
+automation/n8n/       Source-controlled orchestration workflows
+automation/prompts/   Read-only prompt files mounted by n8n
+scripts/              Database safety, verification, provider, and release tooling
+docs/                 Product, architecture, API, security, and testing specifications
 docker-compose.yml    Local PostgreSQL and n8n runtime
 ```
 
-## Prerequisites
+## Running Locally
 
-Install Node.js 24.19.0, pnpm 11.21.0, Docker, and Docker Compose. Use a
-disposable local PostgreSQL/n8n environment for the demo.
+### Prerequisites
 
-## Environment Setup
+Install Node.js 24.19.0, pnpm 11.21.0, Docker, and Docker Compose.
 
-Copy the examples:
+### Environment Setup
+
+Copy the tracked examples into local-only files:
 
 ```bash
 cp .env.example .env
@@ -132,22 +160,9 @@ cp apps/api/.env.test.example apps/api/.env.test
 cp apps/web/.env.example apps/web/.env.local
 ```
 
-The root `.env` configures Docker Compose. The API environment configures
-NestJS. The web environment contains only the public API base URL. Never put
-real credentials in tracked examples.
+Never commit local environment files or real credentials.
 
-| Owner     | Examples                                                                                                | Secret?                          |
-| --------- | ------------------------------------------------------------------------------------------------------- | -------------------------------- |
-| NestJS    | `DATABASE_URL`, `ALLOWED_ORIGIN`, `ADMIN_JWT_SECRET`, HMAC secrets, n8n webhook URLs, workflow settings | Some                             |
-| n8n       | provider tokens, `N8N_ENCRYPTION_KEY`, provider URLs, channel configuration                             | Some                             |
-| Next.js   | `NEXT_PUBLIC_API_BASE_URL`                                                                              | No                               |
-| Test/demo | `TEST_DATABASE_URL`, controlled-provider URLs/sequences, demo database target                           | Usually no; use synthetic values |
-
-Production public defaults are 5 lead submissions per 10 minutes per source
-IP and 60 general public requests per minute per source IP. Relaxed limiter
-values belong only in test configuration.
-
-## Running Locally
+### Start the Application
 
 ```bash
 pnpm install --frozen-lockfile
@@ -156,42 +171,40 @@ pnpm db:migrate:deploy
 pnpm dev
 ```
 
-The API listens on port 3001, the web app on port 3000, PostgreSQL is mapped
-to host port 55432, and n8n is available at port 5678 by default.
+The API listens on port 3001, the web application on port 3000, PostgreSQL
+uses the Compose host mapping, and n8n is available at port 5678 by default.
 
-## Database Migrations
+## Configuration
 
-```bash
-pnpm db:validate
-pnpm db:generate
-pnpm db:migrate:status
-pnpm db:migrate:deploy
-```
+Configuration is split by ownership:
 
-The test reset command is safety-checked and targets only the configured
-isolated test database:
+| Owner        | Configuration                                                                                           | Secret?    | Purpose                                                            |
+| ------------ | ------------------------------------------------------------------------------------------------------- | ---------- | ------------------------------------------------------------------ |
+| NestJS       | `DATABASE_URL`, `ALLOWED_ORIGIN`, `ADMIN_JWT_SECRET`, HMAC secrets, n8n webhook URLs, workflow settings | Some       | Persistence, authentication, service calls, and workflow lifecycle |
+| n8n          | Provider URLs and credentials, `N8N_ENCRYPTION_KEY`, Slack channel configuration                        | Some       | Provider communication and orchestration                           |
+| Next.js      | `NEXT_PUBLIC_API_BASE_URL`                                                                              | No         | Browser-to-API endpoint                                            |
+| Verification | Isolated database URLs and controlled-provider settings                                                 | Usually no | Deterministic local integration verification                       |
 
-```bash
-pnpm db:test:migrate:reset
-```
+The tracked environment examples document required variables without containing
+real values. Provider credentials owned exclusively by n8n do not need to be
+duplicated in the NestJS environment.
 
 ## n8n Setup
 
-The four source-controlled workflows are:
+Start n8n with `pnpm infra:up`, open `http://localhost:5678`, and import these
+source-controlled workflow files:
 
-- `lead-qualification-v1.json`
-- `crm-sync-v1.json`
-- `follow-up-generation-v1.json`
-- `sales-notification-v1.json`
+1. `automation/n8n/lead-qualification-v1.json`
+2. `automation/n8n/crm-sync-v1.json`
+3. `automation/n8n/follow-up-generation-v1.json`
+4. `automation/n8n/sales-notification-v1.json`
 
-Start n8n with `pnpm infra:up`, open `http://localhost:5678`, and use the n8n
-UI's workflow import action to import each JSON file from
-`automation/n8n/`. Configure the provider credentials/environment expected by
-the workflow, confirm the webhook paths match the API webhook variables, and
-activate each workflow manually. The source JSON remains a safe import
-artifact; activation is an instance operation.
+Configure the credentials and provider URLs expected by the workflows, confirm
+the webhook paths match the NestJS configuration, and activate each workflow
+manually. The source JSON remains an inactive import artifact; active state is
+managed by the n8n instance.
 
-Confirm these webhook paths:
+Expected webhook paths:
 
 ```text
 /webhook/lead-qualification-v1
@@ -200,10 +213,33 @@ Confirm these webhook paths:
 /webhook/sales-notification-v1
 ```
 
-## Provider Configuration
+Prompt files in `automation/prompts/` are mounted read-only into n8n. The
+workflows retrieve canonical context from NestJS, call providers, validate
+provider responses, and return authenticated typed callbacks.
 
-Live integrations require provider-owned credentials in n8n. For a safe local
-demo, run the controlled providers instead:
+## Admin Access
+
+Apply migrations first, then create an administrator with an operator-supplied
+email and password of at least 14 characters:
+
+```bash
+pnpm admin:bootstrap -- --email operator@northstar.example
+```
+
+The command prompts for the password interactively. Non-interactive use must
+provide `ADMIN_BOOTSTRAP_PASSWORD` from an external secret source. No default
+administrator password is shipped with the repository.
+
+## Local Verification Environment
+
+The repository includes controlled OpenAI-, HubSpot-, and Slack-shaped
+providers for deterministic local integration verification, including success,
+timeout, rate-limit, and ambiguous-delivery scenarios. These providers are
+verification infrastructure, not the identity of the application and not
+replacements for live provider integrations.
+
+Live integrations require operator-owned provider credentials and n8n
+configuration. To run the controlled providers directly:
 
 ```bash
 node scripts/controlled-openai-provider.mjs
@@ -211,41 +247,36 @@ node scripts/controlled-hubspot-provider.mjs
 node scripts/controlled-slack-provider.mjs
 ```
 
-Point the n8n provider URLs at the controlled services using
-`host.docker.internal` from Docker Compose, and use synthetic tokens. The
-controlled OpenAI provider recognizes the demo markers
-`[demo-qualified]`, `[demo-needs-review]`, and `[demo-low-fit]`.
-
-## Admin Bootstrap
-
-Migrations must be applied before bootstrap. Supply a synthetic operator email
-and a password of at least 14 characters; never commit the password:
+The safety-checked reset command prepares synthetic verification scenarios for
+automatic qualification, human review, duplicate detection, potential
+duplicates, retry recovery, ambiguous Slack delivery, and CRM stale handling:
 
 ```bash
-pnpm admin:bootstrap -- --email demo-admin@demo.example.test
+pnpm demo:reset
 ```
 
-The command prompts for the password interactively. Non-interactive use must
-provide `ADMIN_BOOTSTRAP_PASSWORD` through an external secret source.
+The historical command name is retained for compatibility. The command only
+targets the explicitly approved disposable verification database, refuses
+normal development and test databases, and uses reserved `.example` domains
+for all seeded identities.
 
-## Demo
+## Interface
 
-The demo database is disposable and synthetic only:
-`ai_lead_automation_demo`.
+The working application includes a public enquiry form and authenticated
+operational views for human review, workflow completion, and failure recovery.
+These views use fictional reserved-domain identities.
 
-```bash
-DATABASE_URL=postgresql://lead_automation:local-development-password@localhost:55432/ai_lead_automation_dev?schema=public pnpm demo:reset
-DATABASE_URL=postgresql://lead_automation:local-development-password@localhost:55432/ai_lead_automation_demo?schema=public pnpm admin:bootstrap -- --email demo-admin@demo.example.test
-```
+![Lead submission](portfolio-assets/screenshots/01-lead-submission.png)
 
-`pnpm demo:reset` drops and recreates only the explicitly approved demo
-database, applies migrations, and seeds deterministic scenarios for HOT,
-QUALIFIED, NEEDS_REVIEW, LOW_FIT, duplicate, potential duplicate, retryable
-failure, ambiguous Slack, and CRM stale demonstrations. It refuses the normal
-development and test databases, the configured normal target, malformed URLs,
-and all unspecified targets.
+![Human review](portfolio-assets/screenshots/03-human-review.png)
+
+![Completed workflow](portfolio-assets/screenshots/04-completed-pipeline.png)
+
+![n8n orchestration](portfolio-assets/screenshots/07-n8n-orchestration.png)
 
 ## Testing
+
+Run the local validation suite:
 
 ```bash
 pnpm format:check
@@ -259,7 +290,12 @@ pnpm db:test:migrate:reset
 pnpm test:unit
 pnpm test:integration
 pnpm test
+pnpm release:check
 ```
+
+Coverage includes domain scoring, API contracts, authentication, callbacks,
+workflow dispatch, retry races, restart durability, rate limits, provider
+failure policies, database safety, backup/restore, and release configuration.
 
 ## Backup / Restore
 
@@ -269,36 +305,27 @@ Run the isolated verifier:
 pnpm backup:verify
 ```
 
-It creates named disposable source and restore databases, applies the full
-migration chain, backs up synthetic state, restores it, verifies rows and
-constraints, and removes the dump and temporary databases. It must never be
-used to restore over the normal development database.
-
-## Security
-
-The system uses Argon2id password hashes, short-lived HS256 admin cookies,
-strict Origin protection for state-changing admin requests, directional HMAC
-service authentication, bounded request bodies, canonical error responses,
-request correlation, and structured log redaction. The browser never receives
-provider credentials, JWTs, workflow state, scores, or raw provider payloads.
+It creates explicitly named disposable source and restore databases, applies
+the full migration chain, backs up synthetic state, restores it, verifies
+representative rows and constraints, and removes temporary databases and dump
+artifacts. Never restore over the normal development database.
 
 ## Known Limitations
 
-- In-process rate limiting is correct for the single-instance MVP only.
+- Rate limiting is process-local in the current single-instance architecture.
 - `workflow_runs` stores current/latest attempt state rather than complete
   durable per-attempt history.
-- Slack delivery is not exactly-once; ambiguous delivery has no force retry.
+- Ambiguous Slack deliveries cannot be force-retried under the current safety
+  policy.
 - Automatic email sending is out of scope.
-- Live HubSpot, OpenAI, and Slack credentials and configuration are external
-  prerequisites.
-- Controlled providers are deterministic demo infrastructure, not production
-  provider replacements.
-- n8n workflows require manual import and activation in a clean instance.
+- Live provider integrations require operator-owned credentials and
+  configuration.
+- n8n workflow import and activation remain an operational setup step.
 
 ## Architecture Decisions
 
-NestJS owns validation, persistence, duplicate protection, deterministic
-qualification, human review, workflow lifecycle, and recovery decisions.
-n8n orchestrates provider calls and reports typed results. PostgreSQL remains
-the canonical system of record. No Redis, Kafka, BullMQ, workflow queue, or
-additional persistence system is used.
+NestJS owns canonical state, validation, deterministic qualification, human
+review, workflow lifecycle, and recovery. n8n orchestrates provider calls and
+returns authenticated typed callbacks. PostgreSQL remains the canonical system
+of record. No Redis, Kafka, BullMQ, message broker, or second persistence
+system is used.
