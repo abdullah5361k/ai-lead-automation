@@ -60,8 +60,15 @@ export interface WorkflowDetail {
   retryBlockedReason: string | null;
 }
 
+export interface WorkflowSummary extends Omit<
+  WorkflowDetail,
+  'workflowRunId' | 'maxAttempts' | 'retryEligible' | 'retryBlockedReason'
+> {
+  id: string;
+}
+
 interface LeadOperationsDetail {
-  workflowRuns: WorkflowDetail[];
+  workflowRuns: WorkflowSummary[];
 }
 
 async function adminRequest<T>(path: string, init?: RequestInit): Promise<T> {

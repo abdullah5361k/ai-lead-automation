@@ -10,6 +10,19 @@ import {
   logout,
   type ReviewQueueItem,
 } from '../../../lib/admin-api';
+import {
+  AdminShell,
+  formatConfidence,
+  humanize,
+  PageHeader,
+  StatusBadge,
+} from '../../../components/admin-ui';
+
+function reviewReason(item: ReviewQueueItem): string {
+  const requiredFlag = item.flags.find((flag) => flag.severity === 'REVIEW_REQUIRED');
+  const firstFlag = requiredFlag ?? item.flags[0];
+  return firstFlag?.description ?? 'Additional human verification is required.';
+}
 
 export default function AdminReviewsPage() {
   const router = useRouter();
@@ -40,29 +53,58 @@ export default function AdminReviewsPage() {
   }
 
   return (
-    <main>
-      <header>
-        <h1>Review queue</h1>
-        <button type="button" onClick={() => void signOut()}>
-          Log out
-        </button>
-      </header>
-      {error ? <p role="alert">{error}</p> : null}
+    <AdminShell onLogout={() => void signOut()}>
+      <PageHeader
+        eyebrow="Human review"
+        title="Review queue"
+        description="Leads requiring human verification before automation continues."
+      />
+      {error ? (
+        <p className="admin-alert" role="alert">
+          {error}
+        </p>
+      ) : null}
       {items.length === 0 ? (
-        <p>No leads are waiting for review.</p>
+        <div className="admin-empty">No leads are waiting for review.</div>
       ) : (
-        <ul>
+        <div className="review-queue">
           {items.map((item) => (
-            <li key={item.qualificationId}>
-              <Link href={`/admin/reviews/${item.leadId}`}>
-                {item.companyName} — {item.requestedService}
-              </Link>
-              <span> Score: {item.totalScore}</span>
-              <span> Confidence: {item.aiConfidence}</span>
-            </li>
+            <article className="review-card" key={item.qualificationId}>
+              <div className="review-card-header">
+                <div>
+                  <h2>{item.companyName}</h2>
+                  <p>{humanize(item.requestedService)}</p>
+                </div>
+                <StatusBadge value={item.qualificationTier} label="Needs review" />
+              </div>
+              <div className="review-metrics">
+                <div className="metric-card">
+                  <span className="metric-label">Score</span>
+                  <strong>{item.totalScore} / 100</strong>
+                </div>
+                <div className="metric-card">
+                  <span className="metric-label">AI confidence</span>
+                  <strong>{formatConfidence(item.aiConfidence)}</strong>
+                </div>
+                <div className="metric-card">
+                  <span className="metric-label">Processing status</span>
+                  <strong>{humanize(item.processingStatus)}</strong>
+                </div>
+              </div>
+              <div className="review-reason">
+                <span className="section-kicker">Reason for review</span>
+                <p>{reviewReason(item)}</p>
+              </div>
+              <div className="review-card-footer">
+                <p>Review the enquiry, interpretation, and flags before deciding.</p>
+                <Link className="button" href={`/admin/reviews/${item.leadId}`}>
+                  Review lead <span aria-hidden="true">→</span>
+                </Link>
+              </div>
+            </article>
           ))}
-        </ul>
+        </div>
       )}
-    </main>
+    </AdminShell>
   );
 }

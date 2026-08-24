@@ -28,6 +28,9 @@ const validFollowUp = {
 
 function requestScenario(requestBody) {
   const text = JSON.stringify(requestBody.messages ?? []).toLowerCase();
+  if (text.includes('redwood.example')) return 'low-fit';
+  if (text.includes('atlas.example')) return 'qualified';
+  if (text.includes('beacon.example')) return 'needs-review';
   if (text.includes('[demo-low-fit]')) return 'low-fit';
   if (text.includes('[demo-qualified]')) return 'qualified';
   if (text.includes('[demo-needs-review]')) return 'needs-review';
